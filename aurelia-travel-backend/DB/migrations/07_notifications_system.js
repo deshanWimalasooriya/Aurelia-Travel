@@ -33,5 +33,7 @@ exports.up = async function(knex) {
 };
 
 exports.down = async function(knex) {
-  return knex.schema.dropTableIfExists('notifications');
+  // No-op: 'notifications' is created and owned by 03_bookings_crm.js; this
+  // migration only creates it when missing, so it must not drop it on rollback.
+  return Promise.resolve();
 };

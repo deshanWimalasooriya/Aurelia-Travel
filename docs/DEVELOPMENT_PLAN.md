@@ -312,7 +312,9 @@ The live database already has rows in `knex_migrations`. If a recorded migration
 6. From now on, create every new migration with `npx knex migrate:make <name>` so it gets a timestamp.
 7. Prove the result: CI runs `migrate:latest` on an empty MySQL database (see the backend job).
 
-If keeping history is too messy and **no production data needs to be kept**, the alternative is to squash everything into one `00_baseline.js` that matches the current schema and reset `knex_migrations`. Decide this as a team.
+**Status (2026-12-14):** done in Phase 0 with the low-risk path. No recorded migration was renamed or deleted, and a fresh migrate, a full rollback and a re-migrate were verified on an empty MySQL 8.4.
+
+> ⚠️ **Never reset or edit `knex_migrations` on a live database.** Until Phase 0, migration 01 dropped every table in `up()` (DB-06). Any old checkout of the repo still has that code, so with an older branch a reset would wipe all data.
 
 ---
 
