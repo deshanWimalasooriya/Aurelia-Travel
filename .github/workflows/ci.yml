@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+
+# Least privilege: CI only needs to read the code.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint, migrate, test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: aurelia-travel-backend
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: aurelia_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      # Throwaway values for the CI database only. Never put real secrets here.
+      NODE_ENV: test
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASS: root
+      DB_NAME: aurelia_test
+      JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else-0123456789
+      FRONTEND_URL: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: aurelia-travel-backend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Migrations apply cleanly from an empty database
+        run: npx knex migrate:latest
+      - name: Migrations roll back cleanly
+        run: npx knex migrate:rollback --all
+      - run: npm test -- --ci
+
+  frontend:
+    name: Frontend (lint, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: aurelia-travel-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: aurelia-travel-frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps   # react-quill peer range
+      - run: npm run lint
+        continue-on-error: true   # 107 known errors (FE-05); make blocking in Phase 5.4
+      - run: npm run build
+        env:
+          VITE_API_URL: https://api.example.invalid/api
+
+  security:
+    name: Security (secrets, dependencies)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # Scans the commits in this push/PR. Old leaks (SEC-00) need rotation, not CI.
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Backend production dependency audit
+        working-directory: aurelia-travel-backend
+        run: npm audit --omit=dev --audit-level=high
+      - name: Frontend production dependency audit (report only)
+        working-directory: aurelia-travel-frontend
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
