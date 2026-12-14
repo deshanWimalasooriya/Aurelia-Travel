@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const config = require('../../config/env');
 
 // 1. VERIFY TOKEN (The Guard)
 exports.verifyToken = (req, res, next) => {
@@ -16,7 +17,8 @@ exports.verifyToken = (req, res, next) => {
     // Verify
     const decoded = jwt.verify(
       token, 
-      process.env.JWT_SECRET || 'secret' // Make sure this matches your .env
+      config.jwt.secret,
+      { algorithms: ['HS256'] }
     );
 
     // Attach user info to request (id, role, email)

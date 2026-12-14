@@ -3,6 +3,7 @@ const bookingModel = require('../models/bookingModel'); // Needed for Dashboard
 const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const config = require('../../config/env');
 
 // 1. GET USER (Admin or Self)
 exports.getUserById = async (req, res) => {
@@ -124,7 +125,7 @@ exports.upgradeToManager = async (req, res) => {
         // 1. Generate a brand new token with the new role
         const token = jwt.sign(
             { userId: userId, email: req.user.email, role: 'hotel_manager' },
-            process.env.JWT_SECRET || 'secret',
+            config.jwt.secret,
             { expiresIn: '24h' }
         );
 
