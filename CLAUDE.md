@@ -15,9 +15,12 @@ A separate Python service, **travel-Agent-2.0** (CrewAI + FastAPI, its own repo 
 
 ```
 aurelia-travel-backend/   Node.js + Express 5 REST API, Socket.io, Knex → MySQL/TiDB
-  server.js               app setup, route registration, server start
-  knexfile.js             DB config (only a `development` env today)
+  app.js                  Express app: middleware, /health, route registration, error handler
+  server.js               HTTP + Socket.io start, graceful shutdown
+  config/env.js           ONLY place that reads process.env; validates at boot
+  knexfile.js             DB config (development / test / production)
   config/db.js            shared Knex instance  (require('../../config/db'))
+  tests/                  Jest + Supertest; helpers/factory.js creates users/hotels + auth cookies
   API/routes/             one router per resource, mounted under /api/<resource>
   API/controllers/        request handling + business logic
   API/models/             Knex queries (no ORM; plain functions)
@@ -40,9 +43,11 @@ docs/                     AUDIT_FINDINGS.md, DEVELOPMENT_PLAN.md
 # Backend (port 5000)
 cd aurelia-travel-backend
 npm install
-npm start                          # currently runs nodemon
-npx knex migrate:latest            # apply migrations
-npx knex seed:run                  # DEV ONLY – seeds password123 accounts
+npm run dev                        # nodemon; `npm start` = plain node (production)
+npm run migrate                    # knex migrate:latest
+npm run seed                       # DEV ONLY – seeds password123 accounts
+npm run lint
+npm test                           # needs .env.test (see .env.test.example): local DB named *test*
 
 # Frontend (port 5173)
 cd aurelia-travel-frontend
@@ -61,7 +66,8 @@ Copy `aurelia-travel-backend/.env.example` to `.env`. **Never commit `.env`**, a
 
 - The audit in [docs/AUDIT_FINDINGS.md](docs/AUDIT_FINDINGS.md) lists known security holes and bugs by ID (`SEC-xx`, `BUG-xx`, `FE-xx`, `DB-xx`, `OPS-xx`).
 - [docs/DEVELOPMENT_PLAN.md](docs/DEVELOPMENT_PLAN.md) sets the order of work. Follow the phase order. Don't start agent features (Phase 7) before Phases 0–3.
-- Backend tests (Jest + Supertest) and CI are **planned in Phase 0** and don't exist yet. Once they exist, every fix needs a regression test.
+- Backend tests (Jest + Supertest) and CI (`.github/workflows/ci.yml`) exist. Every fix needs a regression test that fails on the old code.
+- Read settings through `require('../../config/env')`, never `process.env` directly.
 
 ## Conventions
 
@@ -81,8 +87,8 @@ Copy `aurelia-travel-backend/.env.example` to `.env`. **Never commit `.env`**, a
 
 ## Gotchas
 
-- `server.js` applies `verifyToken` to the whole `/api/bookings` router, so the guest booking routes are unreachable (BUG-02).
+- `app.js` applies `verifyToken` to the whole `/api/bookings` router, so the guest booking routes are unreachable (BUG-02).
 - `socket.js` exports only `init` and `getIO`. The `notifyUser` and `emitToUser` imports elsewhere are undefined (BUG-01).
-- `knexfile.js` uses `./db/migrations`, but the folder is `DB/`. This only works on case-insensitive filesystems (DB-02).
-- The migrations folder has duplicates (DB-01). Check `knex_migrations` before renaming or deleting any migration.
+- Some timestamped migrations are intentional no-op stubs (DB-01). Never delete or rename an applied migration, and **never reset `knex_migrations` on a live DB** (DB-06).
+- The test suite rebuilds the schema. `tests/helpers/guardTestDb.js` blocks non-local or non-`*test*` databases. Don't weaken it.
 - The DB may be TiDB Serverless. The pool `min` must stay 0, and MySQL `EVENT`s are not available, so schedule jobs from Node.

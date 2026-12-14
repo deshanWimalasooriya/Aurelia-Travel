@@ -74,6 +74,8 @@ Types: `feat`, `fix`, `test`, `refactor`, `chore`, `docs`, `ci`, `perf`.
 
 **Exit criteria:** opening a PR runs CI automatically, a fresh MySQL database migrates cleanly from zero, and smoke tests pass.
 
+**Status (2026-12-14), branch `chore/phase-0-foundation`:** 0.1–0.10 done locally, except 0.8 branch protection, which needs a repo admin on GitHub. All CI steps were verified locally (lint, migrate, rollback, 15 tests, audit). The `no-undef` lint rule found 3 crash bugs (BUG-06, BUG-20), which are fixed with regression tests. Still to do: push the branch, open the PR, and turn on branch protection.
+
 ---
 
 ## Phase 1: Critical security fixes
