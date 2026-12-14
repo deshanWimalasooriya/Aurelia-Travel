@@ -1,4 +1,5 @@
 const platformModel = require('../models/platformModel');
+const hotelModel = require('../models/hotelModel');
 const bcrypt = require('bcrypt'); // ✅ Ensure bcrypt is imported
 const { sendNotification, notifyAdmins } = require('./notificationController');
 const logService = require('../services/logService');
@@ -40,15 +41,19 @@ exports.getAllHotels = async (req, res) => {
 };
 
 exports.updateHotelStatus = async (req, res) => {
+    const { id } = req.params;
+    const { is_active } = req.body;
     try {
-        await platformModel.updateHotelStatus(req.params.id, req.body.is_active);
+        await platformModel.updateHotelStatus(id, is_active);
         res.json({ success: true, message: 'Hotel status updated' });
+    } catch (err) {
+        console.error('updateHotelStatus error:', err);
+        return res.status(500).json({ error: 'Update failed' });
+    }
 
-        // --- TRIGGER: Notify Manager ---
-        // Need to find manager ID first. Assuming we can get hotel owner details:
-        const allHotels = await platformModel.getAllHotelsWithManagers();
-        const hotel = allHotels.find(h => h.id == id);
-
+    // --- Notify the manager (after the response; failures must not affect it) ---
+    try {
+        const hotel = await hotelModel.getById(id);
         if (hotel && hotel.manager_id) {
             const statusMsg = is_active ? "Live" : "Deactivated";
             await sendNotification(
@@ -59,9 +64,8 @@ exports.updateHotelStatus = async (req, res) => {
                 "/admin/hotels"
             );
         }
-        // ------------------------------
     } catch (err) {
-        res.status(500).json({ error: 'Update failed' });
+        console.error('Hotel status notification failed:', err);
     }
 };
 
