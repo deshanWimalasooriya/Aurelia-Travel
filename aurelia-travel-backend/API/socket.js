@@ -1,4 +1,5 @@
 const { Server } = require("socket.io");
+const config = require("../config/env");
 
 let io;
 
@@ -6,7 +7,7 @@ module.exports = {
     init: async (httpServer) => {
         io = new Server(httpServer, {
             cors: {
-                origin: "http://localhost:5173", 
+                origin: config.frontendUrl,
                 methods: ["GET", "POST"],
                 credentials: true
             }
