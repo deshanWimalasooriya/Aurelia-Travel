@@ -1,5 +1,6 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken'); // Declared ONLY ONCE here
+const config = require('../../config/env');
 const crypto = require('crypto');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
@@ -163,7 +164,7 @@ exports.login = async (req, res) => {
     
     const token = jwt.sign(
       { userId: user.id, email: user.email, role: user.role },
-      process.env.JWT_SECRET || 'secret',
+      config.jwt.secret,
       { expiresIn: '24h' }
     );
     
@@ -247,7 +248,7 @@ exports.googleLogin = async (req, res) => {
 
         const appToken = jwt.sign(
             { userId: user.id, email: user.email, role: user.role },
-            process.env.JWT_SECRET || 'secret',
+            config.jwt.secret,
             { expiresIn: '7d' }
         );
 
@@ -345,7 +346,7 @@ exports.verify2FALogin = async (req, res) => {
         if (verified) {
             const jwtToken = jwt.sign(
                 { userId: user.id, email: user.email, role: user.role },
-                process.env.JWT_SECRET || 'secret',
+                config.jwt.secret,
                 { expiresIn: '24h' }
             );
             

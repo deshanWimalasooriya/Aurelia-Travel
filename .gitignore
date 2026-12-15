@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment files: never commit real secrets (see docs/AUDIT_FINDINGS.md SEC-00)
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Build output
+dist/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.lnk
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Local Claude Code settings
+.claude/settings.local.json

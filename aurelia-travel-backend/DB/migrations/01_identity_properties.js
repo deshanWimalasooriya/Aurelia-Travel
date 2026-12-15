@@ -5,18 +5,9 @@
 exports.up = async function(knex) {
   console.log('🏗️  Building: Identity, Payments, and Hotel Properties...');
 
-  // 1. Clean Slate: Drop all tables in reverse dependency order
-  const tables = [
-    'complaints_suggestions', 'itinerary_activities', 'travel_itineraries', 
-    'audit_logs', 'notifications', 'wishlists', 'reviews', 
-    'payment_transactions', 'bookings', 'room_availability', 
-    'room_images', 'rooms', 'hotel_amenities', 'amenities', 
-    'hotel_images', 'hotels', 'payment_methods', 'promo_codes', 'users'
-  ];
-
-  for (const table of tables) {
-    await knex.schema.dropTableIfExists(table);
-  }
+  // NOTE: this migration used to DROP every table here ("clean slate"). That is
+  // destructive if knex_migrations is ever reset on a live database, so the
+  // teardown now lives in down() only (see docs/AUDIT_FINDINGS.md DB-06).
 
   // 2. Create USERS Table (Auth Hub - No Card Details!)
   await knex.schema.createTable('users', (table) => {
@@ -132,6 +123,18 @@ exports.up = async function(knex) {
   });
 };
 
+// Tables created by migrations 01-03 (03's own down() is empty and defers here),
+// in reverse dependency order.
+const TABLES_01_TO_03 = [
+  'complaints_suggestions', 'itinerary_activities', 'travel_itineraries',
+  'audit_logs', 'notifications', 'wishlists', 'reviews',
+  'payment_transactions', 'bookings', 'room_availability',
+  'room_images', 'rooms', 'hotel_amenities', 'amenities',
+  'hotel_images', 'hotels', 'payment_methods', 'promo_codes', 'users'
+];
+
 exports.down = async function(knex) {
-  // We use the array in 'up' to drop everything cleanly
+  for (const table of TABLES_01_TO_03) {
+    await knex.schema.dropTableIfExists(table);
+  }
 };

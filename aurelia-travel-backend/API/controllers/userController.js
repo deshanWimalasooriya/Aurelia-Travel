@@ -3,6 +3,7 @@ const bookingModel = require('../models/bookingModel'); // Needed for Dashboard
 const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const config = require('../../config/env');
 
 // 1. GET USER (Admin or Self)
 exports.getUserById = async (req, res) => {
@@ -38,21 +39,6 @@ exports.updateUser = async (req, res) => {
 
         const updateData = {};
 
-        // ✅ LOGGING EXACT CHANGES
-        if (currentUserRole === 'admin') {
-            let changes = [];
-            for (const key in updateData) {
-                if (key === 'password') changes.push('Password reset');
-                // Compare old vs new loosely
-                else if (oldUser[key] != updateData[key]) {
-                    changes.push(`${key}: '${oldUser[key] || ''}' -> '${updateData[key]}'`);
-                }
-            }
-            if (changes.length > 0) {
-                await logService.logAction(currentUserId, 'UPDATE_USER', 'Users', oldUser.username, changes.join(' | '), 'info');
-            }
-        }
-
         // Profile Fields
         if (first_name) updateData.first_name = first_name;
         if (last_name) updateData.last_name = last_name;
@@ -77,8 +63,25 @@ exports.updateUser = async (req, res) => {
             return res.status(400).json({ success: false, message: 'No valid fields to update' });
         }
 
+        const oldUser = await userModel.findById(id);
+        if (!oldUser) return res.status(404).json({ success: false, message: 'User not found' });
+
         const updatedUser = await userModel.update(id, updateData);
         delete updatedUser.password;
+
+        // Audit log of exact changes when an admin edits a user (BUG-06)
+        if (currentUserRole === 'admin') {
+            const changes = [];
+            for (const key in updateData) {
+                if (key === 'password') changes.push('Password reset');
+                else if (oldUser[key] != updateData[key]) {
+                    changes.push(`${key}: '${oldUser[key] || ''}' -> '${updateData[key]}'`);
+                }
+            }
+            if (changes.length > 0) {
+                await logService.logAction(currentUserId, 'UPDATE_USER', 'Users', oldUser.username, changes.join(' | '), 'info');
+            }
+        }
 
         res.status(200).json({ success: true, message: 'Profile updated', data: updatedUser });
 
@@ -124,7 +127,7 @@ exports.upgradeToManager = async (req, res) => {
         // 1. Generate a brand new token with the new role
         const token = jwt.sign(
             { userId: userId, email: req.user.email, role: 'hotel_manager' },
-            process.env.JWT_SECRET || 'secret',
+            config.jwt.secret,
             { expiresIn: '24h' }
         );
 
@@ -155,6 +158,8 @@ exports.getMyCustomers = async (req, res) => {
 // 6. DELETE (Soft Delete)
 exports.deleteUser = async (req, res) => {
     try {
+        const user = await userModel.findById(req.params.id);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
         await userModel.softDelete(req.params.id);
 
         // ✅ LOGGING
