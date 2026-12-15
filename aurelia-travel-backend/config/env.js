@@ -7,7 +7,12 @@
  *  - there is one place to see every setting the app depends on
  */
 const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '..', '.env'), quiet: true });
+
+// In test mode load ONLY .env.test, never the real .env. Otherwise a command
+// like `NODE_ENV=test knex migrate:rollback` would silently target the real
+// database (e.g. TiDB) and destroy it. Variables already set in the shell win.
+const envFile = process.env.NODE_ENV === 'test' ? '.env.test' : '.env';
+require('dotenv').config({ path: path.resolve(__dirname, '..', envFile), quiet: true });
 
 const env = process.env;
 const NODE_ENV = env.NODE_ENV || 'development';
