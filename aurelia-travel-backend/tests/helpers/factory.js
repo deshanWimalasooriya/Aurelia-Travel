@@ -56,3 +56,25 @@ function authCookie(user) {
 }
 
 module.exports = { db, createUser, createHotel, createRoom, authCookie };
+
+/** Open `quantity` units of a room for each night from today for `days` days. */
+async function openInventory(room, { days = 30, quantity = room.total_quantity || 1 } = {}) {
+  const rows = [];
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start.getTime() + i * 86400000);
+    rows.push({ room_id: room.id, date: d.toISOString().slice(0, 10), available_quantity: quantity });
+  }
+  await db('room_availability').insert(rows);
+}
+
+/** YYYY-MM-DD for today + n days (UTC). */
+function isoDay(n) {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  return new Date(d.getTime() + n * 86400000).toISOString().slice(0, 10);
+}
+
+module.exports.openInventory = openInventory;
+module.exports.isoDay = isoDay;

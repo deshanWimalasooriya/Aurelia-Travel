@@ -47,7 +47,15 @@ const generalLimiter = make(
   'You are sending requests too quickly. Please slow down.'
 );
 
+// Bookings reserve inventory, and guests can create them without an account,
+// so cap how many one client can make (stops one IP holding every room).
+const bookingLimiter = make(
+  60 * 60 * 1000,
+  config.rateLimits.booking,
+  'Too many booking attempts from this network. Please try again later.'
+);
+
 // Backwards-compatible name.
 const authLimiter = loginLimiter;
 
-module.exports = { loginLimiter, registerLimiter, otpLimiter, generalLimiter, authLimiter };
+module.exports = { loginLimiter, registerLimiter, otpLimiter, generalLimiter, bookingLimiter, authLimiter };

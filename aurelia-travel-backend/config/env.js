@@ -78,6 +78,7 @@ const config = Object.freeze({
     register: Number(env.RATE_LIMIT_REGISTER) || 10, // sign-ups / hour
     otp: Number(env.RATE_LIMIT_OTP) || 10,           // reset/2FA/verification codes / 15 min
     general: Number(env.RATE_LIMIT_GENERAL) || 300,  // public API calls / minute
+    booking: Number(env.RATE_LIMIT_BOOKING) || 20,   // booking creations+confirms / hour
   }),
 
   smtp: Object.freeze({ user: env.SMTP_USER, pass: env.SMTP_PASS }),

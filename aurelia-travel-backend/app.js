@@ -59,7 +59,7 @@ app.use('/api/smart-plan', require('./API/routes/smartPlanRoutes'));
 app.use('/api/trips', require('./API/routes/tripRoutes'));
 
 app.use('/api/users', verifyToken, require('./API/routes/userRoutes'));
-app.use('/api/bookings', verifyToken, require('./API/routes/bookingRoutes')); // BUG-02: blocks guest routes (fixed in Phase 2)
+app.use('/api/bookings', require('./API/routes/bookingRoutes')); // auth is per-route (guest routes are public)
 app.use('/api/wallet', verifyToken, require('./API/routes/walletRoutes'));
 app.use('/api/support', verifyToken, require('./API/routes/crmRoutes'));
 
