@@ -64,9 +64,14 @@ exports.resendVerificationEmail = async (req, res) => {
 // ==========================================
 exports.register = async (req, res) => {
   try {
-    const { username, email, password, role, first_name, last_name } = req.body;
+    // `role` is deliberately NOT read from the body: public sign-up always
+    // creates a traveller. Other roles are granted by an admin (SEC-01).
+    const { username, email, password, first_name, last_name } = req.body;
     if (!username || !email || !password) return res.status(400).json({ success: false, message: 'Missing fields' });
-    
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const verificationToken = crypto.randomBytes(32).toString('hex');
     
@@ -74,7 +79,7 @@ exports.register = async (req, res) => {
       username,
       email,
       password: hashedPassword,
-      role: role || 'user',
+      role: 'user',
       first_name,
       last_name,
       is_active: true,
