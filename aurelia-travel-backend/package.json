@@ -40,6 +40,7 @@
     "globals": "^17.15.0",
     "jest": "^30.5.2",
     "nodemon": "^3.1.11",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2"
   },
   "private": true,

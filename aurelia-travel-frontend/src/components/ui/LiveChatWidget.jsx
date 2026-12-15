@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
 import { X, MessageCircle, Send, Paperclip, CheckCheck } from 'lucide-react';
-import { io } from "socket.io-client";
+import { connectSocket } from '../../services/socket';
 import './styles/LiveChatWidget.css';
 
 const LiveChatWidget = () => {
@@ -36,10 +36,7 @@ const LiveChatWidget = () => {
 
     // Socket Setup - Runs ONCE perfectly
     useEffect(() => {
-        const newSocket = io("http://localhost:5000", { 
-            withCredentials: true, 
-            transports: ['websocket', 'polling'] 
-        });
+        const newSocket = connectSocket();
         setSocket(newSocket);
 
         newSocket.on("chat_message", (msg) => {

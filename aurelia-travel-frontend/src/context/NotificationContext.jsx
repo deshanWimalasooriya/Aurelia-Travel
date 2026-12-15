@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import api from '../services/api';
 import { useUser } from './userContext';
-import { io } from "socket.io-client"; // npm install socket.io-client
+import { connectSocket } from '../services/socket';
 
 const NotificationContext = createContext();
 
@@ -26,10 +26,7 @@ export const NotificationProvider = ({ children }) => {
       fetchNotifications();
 
       // Connect Socket
-      const socket = io("http://localhost:5000", {
-        withCredentials: true, // ✅ Forces cookies to be sent
-        transports: ['websocket', 'polling'] // ✅ Fallback if websocket drops // Ensure token is stored in LS or use cookie logic
-      });
+      const socket = connectSocket();
 
       socket.on("notification", (newNotif) => {
         // Play Sound (Optional)
