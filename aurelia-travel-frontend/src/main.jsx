@@ -2,7 +2,7 @@ import './tailwind.css' // Tailwind utilities (must load before page CSS)
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { UserProvider } from './context/UserContext'
+import { UserProvider } from './context/userContext'
 import { AuthProvider } from './context/AuthContext'
 import App from './App.jsx'
 import { GoogleOAuthProvider } from '@react-oauth/google';

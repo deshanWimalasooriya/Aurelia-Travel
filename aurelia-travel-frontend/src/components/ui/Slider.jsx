@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import './styles/Slider.css'
+import './styles/slider.css'
 
 const Slider = () => {
   const [currentSlide, setCurrentSlide] = useState(0)
