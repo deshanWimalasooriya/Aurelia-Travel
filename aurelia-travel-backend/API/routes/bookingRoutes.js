@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const bookingController = require('../controllers/bookingController');
 const { verifyToken, checkRole } = require('../middleware/authMiddleware');
+const { ROLES } = require('../constants/roles');
 const { bookingLimiter } = require('../middleware/rateLimiter');
 
 // GUEST ROUTES (no login). BUG-02: these must not sit behind verifyToken.
@@ -19,13 +20,13 @@ router.put('/:id/confirm', verifyToken, bookingController.confirmUserBooking);
 
 
 // 2. MANAGER ROUTES
-router.get('/manager/all', verifyToken, checkRole('admin', 'hotel_manager'), bookingController.getManagerBookings);
-router.put('/:id/status', verifyToken, checkRole('admin', 'hotel_manager'), bookingController.updateBookingStatus);
+router.get('/manager/all', verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), bookingController.getManagerBookings);
+router.put('/:id/status', verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), bookingController.updateBookingStatus);
 
 // 3. ADMIN / GENERIC
-router.get('/', verifyToken, checkRole('admin'), bookingController.getAllBookings);
+router.get('/', verifyToken, checkRole(ROLES.ADMIN), bookingController.getAllBookings);
 router.get('/:id', verifyToken, bookingController.getBookingById);
-router.delete('/:id', verifyToken, checkRole('admin'), bookingController.deleteBooking);
-router.get('/hotel/:hotelId', verifyToken, checkRole('admin', 'hotel_manager'), bookingController.getBookingsByHotelId);
+router.delete('/:id', verifyToken, checkRole(ROLES.ADMIN), bookingController.deleteBooking);
+router.get('/hotel/:hotelId', verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), bookingController.getBookingsByHotelId);
 
 module.exports = router;

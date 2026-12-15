@@ -1,3 +1,4 @@
+const { ALL_ROLES } = require('../constants/roles');
 const jwt = require('jsonwebtoken');
 const config = require('../../config/env');
 const db = require('../../config/db');
@@ -53,6 +54,11 @@ exports.verifyToken = async (req, res, next) => {
 // 2. CHECK ROLE (The Permission Check)
 // Usage: router.get(..., checkRole('admin', 'hotel_manager'), ...)
 exports.checkRole = (...allowedRoles) => {
+  // Fail at startup on a typo such as 'HotelManager' (BUG-04), not with a silent 403.
+  const unknown = allowedRoles.filter((role) => !ALL_ROLES.includes(role));
+  if (unknown.length || allowedRoles.length === 0) {
+    throw new Error(`checkRole: unknown role(s) ${JSON.stringify(unknown)}; use ROLES from API/constants/roles`);
+  }
   return (req, res, next) => {
     if (!req.user || !allowedRoles.includes(req.user.role)) {
       return res.status(403).json({ 

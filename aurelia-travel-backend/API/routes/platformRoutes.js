@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const platformController = require('../controllers/platformController');
 const { verifyToken, checkRole } = require('../middleware/authMiddleware');
+const { ROLES } = require('../constants/roles');
 
 // Prefix: /api/platform
 
@@ -17,7 +18,7 @@ router.get('/stats/public', platformController.getPublicStats);
 // ==========================================
 // Everything below these two lines is locked and requires an Admin Token
 router.use(verifyToken);
-router.use(checkRole('admin'));
+router.use(checkRole(ROLES.ADMIN));
 
 // Overview
 router.get('/overview', platformController.getPlatformOverview);

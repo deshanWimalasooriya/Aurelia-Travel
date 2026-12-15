@@ -2,6 +2,7 @@ const express = require("express");
 const router = express.Router();
 const hotelController = require("../controllers/hotelController");
 const { verifyToken, checkRole } = require('../middleware/authMiddleware');
+const { ROLES } = require('../constants/roles');
 const { verifyAgentKey } = require('../middleware/agentKeyMiddleware');
 const agentController = require('../controllers/agentController');
 
@@ -13,22 +14,22 @@ router.get("/availability", verifyAgentKey, agentController.hotelAvailability);
 router.get("/", hotelController.getAllHotels);
 router.get("/newest", hotelController.getNewest);
 router.get("/top-rated", hotelController.getTopRated);
+router.get("/amenities", hotelController.getAmenitiesList); // static: must stay above "/:id" (BUG-03)
 
 // Manager Routes
-router.get("/mine", verifyToken, checkRole('admin', 'hotel_manager'), hotelController.getMyHotels);
+router.get("/mine", verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), hotelController.getMyHotels);
 
 // Dynamic ID Routes
 router.get("/:id", hotelController.getHotelById);
 // ✅ NEW: Admin Route to get hotels by specific Manager ID
-router.get("/manager/:managerId", verifyToken, checkRole('admin'), hotelController.getHotelsByManagerId);
+router.get("/manager/:managerId", verifyToken, checkRole(ROLES.ADMIN), hotelController.getHotelsByManagerId);
 
 // Protected CRUD
-router.post("/", verifyToken, checkRole('admin', 'hotel_manager'), hotelController.create);
-router.put("/:id", verifyToken, checkRole('admin', 'hotel_manager'), hotelController.update);
-router.delete("/:id", verifyToken, checkRole('admin', 'hotel_manager'), hotelController.delete);
+router.post("/", verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), hotelController.create);
+router.put("/:id", verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), hotelController.update);
+router.delete("/:id", verifyToken, checkRole(ROLES.ADMIN, ROLES.MANAGER), hotelController.delete);
 
-router.get("/amenities", hotelController.getAmenitiesList);
-//get hotel amenities by hotel id
+// Hotel amenities by hotel id
 router.get("/:id/amenities", hotelController.getAmenitiesByHotelId);
 
 module.exports = router;
