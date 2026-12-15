@@ -1,9 +1,10 @@
+const crypto = require('crypto');
 const knex = require('../../config/db');
 
-// Helper: Generate Ticket Number (e.g., TKT-2026-992)
-const generateTicketNumber = () => {
-    return `TKT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-};
+// Ticket number, e.g. TKT-2026-7F3K9Q. ticket_number is UNIQUE, so 4 random
+// digits (the old scheme) would start colliding after a few hundred tickets.
+const generateTicketNumber = () =>
+    `TKT-${new Date().getFullYear()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
 // 1. CREATE TICKET
 exports.create = async (data) => {
