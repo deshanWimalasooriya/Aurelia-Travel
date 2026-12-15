@@ -4,18 +4,33 @@ const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const config = require('../../config/env');
+const { toPublicUser } = require('../utils/serializers');
 
-// 1. GET USER (Admin or Self)
+// 1a. GET CURRENT USER
+exports.getMe = async (req, res) => {
+    try {
+        const user = await userModel.findById(req.user.userId);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        res.json({ success: true, data: toPublicUser(user) });
+    } catch (err) {
+        console.error('getMe error:', err);
+        res.status(500).json({ success: false, message: 'Could not load profile' });
+    }
+};
+
+// 1b. GET USER BY ID (self or admin only, never secrets) (SEC-02)
 exports.getUserById = async (req, res) => {
     try {
+        const isSelf = Number(req.params.id) === req.user.userId;
+        if (!isSelf && req.user.role !== 'admin') {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
         const user = await userModel.findById(req.params.id);
-        if (!user) return res.status(404).json({ message: 'User not found' });
-        
-        // Security: Don't show hash
-        delete user.password;
-        res.json(user);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        res.json({ success: true, data: toPublicUser(user) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('getUserById error:', err);
+        res.status(500).json({ success: false, message: 'Could not load user' });
     }
 };
 
@@ -83,7 +98,7 @@ exports.updateUser = async (req, res) => {
             }
         }
 
-        res.status(200).json({ success: true, message: 'Profile updated', data: updatedUser });
+        res.status(200).json({ success: true, message: 'Profile updated', data: toPublicUser(updatedUser) });
 
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

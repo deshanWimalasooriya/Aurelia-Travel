@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken'); // Declared ONLY ONCE here
 const config = require('../../config/env');
+const { toPublicUser } = require('../utils/serializers');
 const crypto = require('crypto');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
@@ -208,10 +209,7 @@ exports.getCurrentUser = async (req, res) => {
     const user = await userModel.findById(req.user.userId);
     if (!user) return res.status(404).json({ message: 'User not found' });
     
-    const { password, ...safeUser } = user;
-    safeUser.is_verified = !!safeUser.is_verified; 
-    
-    res.json({ success: true, data: safeUser });
+    res.json({ success: true, data: toPublicUser(user) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
