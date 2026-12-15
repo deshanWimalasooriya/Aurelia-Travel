@@ -1,58 +1,66 @@
 const reviewModel = require('../models/reviewModel');
 const hotelModel = require('../models/hotelModel'); 
-const { sendNotification } = require('./notificationController'); 
+const { sendNotification } = require('./notificationController');
+const { canManageHotel } = require('../utils/ownership');
 
+const MAX_TITLE = 150;
+const MAX_TEXT = 2000;
+
+// SEC-11: the hotel comes from the booking, the booking must be the caller's own
+// finished stay, and the rating must be an integer 1-5.
 exports.addReview = async (req, res) => {
     try {
         const userId = req.user.userId;
-        const { hotel_id, booking_id, rating, comment, title } = req.body;
+        const { booking_id, comment, title } = req.body || {};
+        const rating = Number(req.body && req.body.rating);
 
-        if (!booking_id || !rating) return res.status(400).json({ message: "Rating and Booking ID required" });
-
-        // 1. Security Check
-        const canReview = await reviewModel.canUserReview(userId, booking_id);
-        if (!canReview) {
-            return res.status(403).json({ message: "You can only review valid completed stays." });
+        if (!booking_id) return res.status(400).json({ success: false, message: 'Booking ID required' });
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+            return res.status(400).json({ success: false, message: 'Rating must be a whole number from 1 to 5' });
+        }
+        if ((title && String(title).length > MAX_TITLE) || (comment && String(comment).length > MAX_TEXT)) {
+            return res.status(400).json({ success: false, message: 'Review is too long' });
         }
 
-        // 2. Duplicate Check
-        const hasReviewed = await reviewModel.hasReview(userId, booking_id);
-        if (hasReviewed) {
-            return res.status(409).json({ message: "You have already reviewed this stay." });
+        // 1. Ownership + finished stay
+        const stay = await reviewModel.getReviewableBooking(userId, booking_id);
+        if (!stay) {
+            return res.status(403).json({ success: false, message: 'You can only review your own completed stays.' });
         }
 
-        const reviewData = {
+        // 2. Duplicate check
+        if (await reviewModel.hasReview(userId, stay.id)) {
+            return res.status(409).json({ success: false, message: 'You have already reviewed this stay.' });
+        }
+
+        // 3. Save, then recalculate the rating of the booking's hotel
+        await reviewModel.create({
             user_id: userId,
-            hotel_id,
-            booking_id,
+            hotel_id: stay.hotel_id,
+            booking_id: stay.id,
             rating,
-            comment,
-            title,
-            is_approved: true
-        };
+            comment: comment ? String(comment) : null,
+            title: title ? String(title) : null,
+            is_approved: true,
+        });
+        await reviewModel.updateHotelRating(stay.hotel_id);
 
-        // 3. Save the Review
-        await reviewModel.create(reviewData);
+        res.status(201).json({ success: true, message: 'Review posted successfully' });
 
-        // 4. ✅ RECALCULATE HOTEL RATING
-        await reviewModel.updateHotelRating(hotel_id);
-
-        // 5. ✅ NOTIFY THE MANAGER (Real-time Socket & DB)
-        const hotel = await hotelModel.getById(hotel_id);
-        if (hotel && hotel.manager_id) {
-            await sendNotification(
-                hotel.manager_id,                  // To the manager
-                "New Guest Review",                // Title
-                `Received a ${rating}-star review for ${hotel.name}.`, // Message
-                "info",                            // Blue info dot
-                "/admin/reviews"                   // Link to click
-            );
+        // 4. Notify the manager (best-effort, after the response)
+        try {
+            const hotel = await hotelModel.getById(stay.hotel_id);
+            if (hotel && hotel.manager_id) {
+                await sendNotification(hotel.manager_id, 'New Guest Review',
+                    `Received a ${rating}-star review for ${hotel.name}.`, 'info', '/admin/reviews');
+            }
+        } catch (notifyErr) {
+            console.error('Review notification failed:', notifyErr);
         }
-
-        res.status(201).json({ success: true, message: "Review posted successfully" });
-
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        if (res.headersSent) return console.error('Review post-processing error:', err);
+        console.error('addReview failed:', err);
+        res.status(500).json({ success: false, message: 'Could not post review' });
     }
 };
 
@@ -77,16 +85,28 @@ exports.getManagerReviews = async (req, res) => {
     }
 };
 
-// ✅ NEW: Manager Reply
+// Manager reply: only the reviewed hotel's manager, or an admin (SEC-11).
 exports.replyToReview = async (req, res) => {
     try {
-        const { id } = req.params; // Review ID
-        const { reply } = req.body;
+        const { id } = req.params;
+        const reply = typeof (req.body && req.body.reply) === 'string' ? req.body.reply.trim() : '';
+        if (!reply || reply.length > MAX_TEXT) {
+            return res.status(400).json({ success: false, message: 'Reply must be 1 to 2000 characters' });
+        }
 
-        await reviewModel.addReply(id, reply);
-        res.json({ success: true, message: "Reply posted" });
+        const review = await reviewModel.findById(id);
+        if (!review) return res.status(404).json({ success: false, message: 'Review not found' });
+
+        const hotel = await hotelModel.getById(review.hotel_id);
+        if (!canManageHotel(req.user, hotel)) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
+
+        await reviewModel.addReply(review.id, reply);
+        res.json({ success: true, message: 'Reply posted' });
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        console.error('replyToReview failed:', err);
+        res.status(500).json({ success: false, message: 'Could not post reply' });
     }
 };
 
