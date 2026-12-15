@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
 const config = require('../../config/env');
 const { toPublicUser } = require('../utils/serializers');
-const { issueSession, clearSession } = require('../services/sessionService');
+const { issueSession, clearSession, issuePreAuth, readPreAuth, clearPreAuth } = require('../services/sessionService');
 const crypto = require('crypto');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
@@ -166,7 +166,9 @@ exports.login = async (req, res) => {
     }
     
     if (user.is_two_factor_enabled) {
-        return res.status(200).json({ 
+        // No session yet: only a 5-minute proof that the password was correct.
+        issuePreAuth(res, user);
+        return res.status(200).json({
              success: true, 
              requires2FA: true,
              message: "Two-factor authentication required" 
@@ -321,19 +323,25 @@ exports.verifyAndEnable2FA = async (req, res) => {
 
 exports.verify2FALogin = async (req, res) => {
     try {
-        const { email, token } = req.body; 
-        const user = await userModel.findByEmail(email);
-        
-        if (!user) return res.status(404).json({ success: false, message: "User not found" });
-        
+        // The user is identified by the pre-auth cookie from the password step,
+        // never by the request body (SEC-07). `email` is ignored on purpose.
+        const { token } = req.body;
+        const userId = readPreAuth(req);
+        const user = userId ? await userModel.findById(userId) : null;
+
+        if (!user || !user.is_active || !user.is_two_factor_enabled || !user.two_factor_secret || typeof token !== 'string') {
+            return res.status(401).json({ success: false, message: "Your sign-in session expired. Please sign in again." });
+        }
+
         const verified = speakeasy.totp.verify({
-            secret: user.two_factor_secret, 
+            secret: user.two_factor_secret,
             encoding: 'base32',
             token: token,
-            window: 1 
+            window: 1
          });
-         
+
         if (verified) {
+            clearPreAuth(res);
             issueSession(res, user);
 
             return res.status(200).json({

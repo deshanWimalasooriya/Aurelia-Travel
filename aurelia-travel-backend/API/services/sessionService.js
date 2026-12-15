@@ -33,4 +33,42 @@ function clearSession(res) {
   res.clearCookie(COOKIE_NAME, cookieOptions());
 }
 
-module.exports = { issueSession, clearSession, cookieOptions, COOKIE_NAME };
+// --- Two-factor login: proof that the password step succeeded (SEC-07) ---
+const PREAUTH_COOKIE = 'preauth_2fa';
+const PREAUTH_TTL_SECONDS = 5 * 60;
+const preAuthCookieOptions = () => ({ ...cookieOptions(), path: '/api/auth' });
+
+/** After a correct password for a 2FA account: short-lived, single-purpose cookie. */
+function issuePreAuth(res, user) {
+  const token = jwt.sign({ sub: String(user.id), purpose: '2fa' }, config.jwt.secret, {
+    expiresIn: PREAUTH_TTL_SECONDS,
+    algorithm: 'HS256',
+  });
+  res.cookie(PREAUTH_COOKIE, token, { ...preAuthCookieOptions(), maxAge: PREAUTH_TTL_SECONDS * 1000 });
+}
+
+/** Returns the user id proven by the password step, or null. */
+function readPreAuth(req) {
+  const token = req.cookies?.[PREAUTH_COOKIE];
+  if (!token) return null;
+  try {
+    const payload = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] });
+    return payload.purpose === '2fa' ? Number(payload.sub) : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPreAuth(res) {
+  res.clearCookie(PREAUTH_COOKIE, preAuthCookieOptions());
+}
+
+module.exports = {
+  issueSession,
+  clearSession,
+  cookieOptions,
+  COOKIE_NAME,
+  issuePreAuth,
+  readPreAuth,
+  clearPreAuth,
+};
