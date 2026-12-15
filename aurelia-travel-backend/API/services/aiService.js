@@ -1,4 +1,5 @@
 const axios = require('axios');
+const config = require('../../config/env');
 
 /**
  * AI Service for Aurelia Travel Smart Plan Generation (RAG Pipeline)
@@ -35,8 +36,8 @@ class AIService {
     hotels = [],
     places = []
   }) {
-    const geminiKey = process.env.GEMINI_API_KEY;
-    const openAiKey = process.env.OPENAI_API_KEY;
+    const geminiKey = config.ai.geminiKey;
+    const openAiKey = config.ai.openaiKey;
 
     // 1. Construct RAG Context from retrieved database records
     const ragContext = this.buildRAGContext({

@@ -10,6 +10,7 @@
  */
 const axios = require('axios');
 const db = require('../../config/db');
+const config = require('../../config/env');
 
 const AGENT_TIMEOUT_MS = 15000;
 const LKR_PER_USD = 300; // rough conversion when the agent quotes LKR prices
@@ -19,9 +20,9 @@ const jobs = new Map();
 const geocodeCache = new Map();
 
 const agentClient = () => axios.create({
-  baseURL: process.env.AGENT_URL || 'http://localhost:8000',
+  baseURL: config.agent.url,
   timeout: AGENT_TIMEOUT_MS,
-  headers: process.env.AGENT_API_KEY ? { 'X-Agent-Key': process.env.AGENT_API_KEY } : {},
+  headers: config.agent.apiKey ? { 'X-Agent-Key': config.agent.apiKey } : {},
 });
 
 // ----------------------------------------------------------------------------
@@ -404,7 +405,7 @@ exports.hotelAvailability = async (req, res) => {
         city: r.city,
         rating: Number(r.rating_average) || null,
         roomConfiguration: `${roomsNeeded} x ${r.title} (${r.room_type})`,
-        pricePerNight: `${process.env.HOTEL_PRICE_CURRENCY || 'USD'} ${total.toFixed(0)} total for ${guests} guest(s)`,
+        pricePerNight: `${config.agent.hotelPriceCurrency} ${total.toFixed(0)} total for ${guests} guest(s)`,
         capacityNote: `${roomsNeeded * (r.capacity || 2)} beds for ${guests} guest(s)`,
       }));
 
