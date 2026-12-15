@@ -35,6 +35,18 @@ async function createHotel(managerId, overrides = {}) {
   return db('hotels').where({ id }).first();
 }
 
+async function createRoom(hotelId, overrides = {}) {
+  const [id] = await db('rooms').insert({
+    hotel_id: hotelId,
+    title: `Room ${unique()}`,
+    room_type: 'double',
+    base_price_per_night: 100,
+    total_quantity: 2,
+    ...overrides,
+  });
+  return db('rooms').where({ id }).first();
+}
+
 /** Cookie header value for an authenticated request as `user`. */
 function authCookie(user) {
   const token = jwt.sign({ userId: user.id, email: user.email, role: user.role }, config.jwt.secret, {
@@ -43,4 +55,4 @@ function authCookie(user) {
   return `token=${token}`;
 }
 
-module.exports = { db, createUser, createHotel, authCookie };
+module.exports = { db, createUser, createHotel, createRoom, authCookie };

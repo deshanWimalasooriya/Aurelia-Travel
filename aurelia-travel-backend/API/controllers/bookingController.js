@@ -2,6 +2,7 @@ const bookingModel = require('../models/bookingModel');
 const roomModel = require('../models/roomModel');
 const hotelModel = require('../models/hotelModel');
 const platformModel = require('../models/platformModel');
+const { canManageHotel } = require('../utils/ownership');
 
 // Import the helper
 const { sendNotification } = require('./notificationController');
@@ -216,8 +217,19 @@ exports.deleteBooking = async (req, res) => {
 
 // Preserved for compatibility if needed
 exports.getBookingsByHotelId = async (req, res) => {
-    try { const bookings = await bookingModel.getBookingsByHotelId(req.params.hotelId); res.json(bookings); }
-    catch (err) { res.status(500).json({ error: err.message }); }
+    try {
+        // SEC-12: only the hotel's manager (or an admin) may list its bookings.
+        const hotel = await hotelModel.getById(req.params.hotelId);
+        if (!hotel) return res.status(404).json({ success: false, message: 'Hotel not found' });
+        if (!canManageHotel(req.user, hotel)) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
+        const bookings = await bookingModel.getBookingsByHotelId(hotel.id);
+        res.json(bookings);
+    } catch (err) {
+        console.error('getBookingsByHotelId failed:', err);
+        res.status(500).json({ success: false, message: 'Could not load bookings' });
+    }
 };
 
 exports.confirmGuestBooking = async (req, res) => {
