@@ -105,29 +105,28 @@ exports.updateUser = async (req, res) => {
 };
 
 // 3. TRAVELER DASHBOARD (Stats for the User)
+// BUG-21: used a model function that never existed, so this was always a 500.
 exports.getTravelerDashboard = async (req, res) => {
     try {
-        const userId = req.user.userId;
-        
-        // We use bookingModel here (assuming it exists or will be updated in Phase 3)
-        // If your bookingModel isn't updated yet, this might return empty, which is fine.
-        const bookings = await bookingModel.getBookingsByUserId(userId);
+        const bookings = await bookingModel.getDetailedBookingsByUserId(req.user.userId);
+        const today = new Date().toISOString().slice(0, 10);
+        const isoDay = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+        const active = (b) => b.status === 'pending' || b.status === 'confirmed';
 
         const stats = {
             totalTrips: bookings.length,
-            upcomingTrips: bookings.filter(b => new Date(b.check_in) > new Date()).length,
-            completedTrips: bookings.filter(b => b.status === 'completed').length,
-            // Calculate total only for confirmed/paid bookings
+            upcomingTrips: bookings.filter((b) => active(b) && isoDay(b.check_in) > today).length,
+            completedTrips: bookings.filter((b) => b.status === 'completed').length,
+            // Money only counts for bookings that are going ahead or done.
             totalSpent: bookings
-                .filter(b => b.status === 'confirmed' || b.status === 'completed')
-                .reduce((acc, curr) => acc + parseFloat(curr.total_price || 0), 0)
+                .filter((b) => b.status === 'confirmed' || b.status === 'completed')
+                .reduce((sum, b) => sum + Number(b.total_price || 0), 0),
         };
 
         res.json({ success: true, stats, recentBookings: bookings.slice(0, 5) });
-
     } catch (err) {
-        console.error("Dashboard Error:", err);
-        res.status(500).json({ error: err.message });
+        console.error('Dashboard Error:', err);
+        res.status(500).json({ success: false, message: 'Could not load dashboard' });
     }
 };
 
