@@ -4,7 +4,7 @@ import api from '../services/api';
 import HotelCard from '../components/ui/HotelCard';
 import SearchForm from '../components/ui/SearchForm';
 import { SlidersHorizontal, X, Star, Search, RotateCcw, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
-import './styles/HotelPage.css';
+import './styles/hotelPage.css';
 
 const HotelSearch = () => {
   const [searchParams] = useSearchParams();
