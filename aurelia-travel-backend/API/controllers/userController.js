@@ -4,6 +4,7 @@ const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
 const { toPublicUser } = require('../utils/serializers');
 const { issueSession } = require('../services/sessionService');
+const { ROLES, ALL_ROLES } = require('../constants/roles');
 
 // 1a. GET CURRENT USER
 exports.getMe = async (req, res) => {
@@ -34,73 +35,82 @@ exports.getUserById = async (req, res) => {
 };
 
 // 2. UPDATE USER (Protected & Filtered)
+const PROFILE_FIELDS = ['first_name', 'last_name', 'phone', 'bio', 'profile_image', 'address_line_1', 'city', 'country', 'postal_code'];
+const ADMIN_ONLY_FIELDS = ['username', 'email'];
+const MIN_PASSWORD = 8;
+
 exports.updateUser = async (req, res) => {
     try {
-        const { id } = req.params;
-        const currentUserId = req.user.userId;
-        const currentUserRole = req.user.role;
+        const id = Number(req.params.id);
+        const actorId = req.user.userId;
+        const actorIsAdmin = req.user.role === ROLES.ADMIN;
+        const isSelf = id === Number(actorId);
+        const body = req.body || {};
 
-        // Permission Check
-        if (parseInt(id) !== currentUserId && currentUserRole !== 'admin') {
+        if (!isSelf && !actorIsAdmin) {
             return res.status(403).json({ success: false, message: 'Access denied' });
-        }
-
-        const { 
-            first_name, last_name, phone, bio,
-            address_line_1, city, country, postal_code, profile_image,
-            password, role, is_active // Optional
-        } = req.body;
-
-        const updateData = {};
-
-        // Profile Fields
-        if (first_name) updateData.first_name = first_name;
-        if (last_name) updateData.last_name = last_name;
-        if (phone) updateData.phone = phone;
-        if (bio) updateData.bio = bio;
-        if (profile_image) updateData.profile_image = profile_image;
-
-        // Address Fields
-        if (address_line_1) updateData.address_line_1 = address_line_1;
-        if (city) updateData.city = city;
-        if (country) updateData.country = country;
-        if (postal_code) updateData.postal_code = postal_code;
-
-        // Password Change
-        if (password) {
-            updateData.password = await bcrypt.hash(password, 10);
-        }
-
-        // ⚠️ REMOVED: card_number, cvv, expiry_date logic (PCI Compliance)
-
-        if (Object.keys(updateData).length === 0) {
-            return res.status(400).json({ success: false, message: 'No valid fields to update' });
         }
 
         const oldUser = await userModel.findById(id);
         if (!oldUser) return res.status(404).json({ success: false, message: 'User not found' });
 
-        const updatedUser = await userModel.update(id, updateData);
-        delete updatedUser.password;
+        // Profile fields: anyone editing this profile. Empty values are ignored (as before).
+        const updateData = {};
+        for (const key of PROFILE_FIELDS) if (body[key]) updateData[key] = body[key];
 
-        // Audit log of exact changes when an admin edits a user (BUG-06)
-        if (currentUserRole === 'admin') {
-            const changes = [];
-            for (const key in updateData) {
-                if (key === 'password') changes.push('Password reset');
-                else if (oldUser[key] != updateData[key]) {
-                    changes.push(`${key}: '${oldUser[key] || ''}' -> '${updateData[key]}'`);
+        // Admin-only fields (BUG-06). role/is_active are ignored for non-admins.
+        if (actorIsAdmin) {
+            for (const key of ADMIN_ONLY_FIELDS) if (body[key]) updateData[key] = body[key];
+            if (body.role !== undefined) {
+                if (!ALL_ROLES.includes(body.role)) {
+                    return res.status(400).json({ success: false, message: 'Invalid role' });
                 }
+                updateData.role = body.role;
             }
-            if (changes.length > 0) {
-                await logService.logAction(currentUserId, 'UPDATE_USER', 'Users', oldUser.username, changes.join(' | '), 'info');
+            if (body.is_active !== undefined) updateData.is_active = Boolean(body.is_active);
+            // Safety rail: an admin can't lock themselves (and maybe the platform) out.
+            if (isSelf && ((updateData.role && updateData.role !== ROLES.ADMIN) || updateData.is_active === false)) {
+                return res.status(400).json({ success: false, message: 'You cannot demote or deactivate your own account' });
             }
         }
 
-        res.status(200).json({ success: true, message: 'Profile updated', data: toPublicUser(updatedUser) });
+        // Password: changing your own needs the current one (a stolen session
+        // alone must not be enough to take over the account). Admins may reset others'.
+        if (body.password) {
+            if (typeof body.password !== 'string' || body.password.length < MIN_PASSWORD) {
+                return res.status(400).json({ success: false, message: `Password must be at least ${MIN_PASSWORD} characters.` });
+            }
+            if (isSelf && oldUser.password) {
+                if (!body.current_password) {
+                    return res.status(400).json({ success: false, message: 'Current password is required.' });
+                }
+                if (!(await bcrypt.compare(String(body.current_password), oldUser.password))) {
+                    return res.status(403).json({ success: false, message: 'Current password is incorrect.' });
+                }
+            }
+            updateData.password = await bcrypt.hash(body.password, 10);
+        }
 
+        if (Object.keys(updateData).length === 0) {
+            return res.status(400).json({ success: false, message: 'No valid fields to update' });
+        }
+
+        const updatedUser = await userModel.update(id, updateData);
+
+        // Audit log of exact changes when an admin edits someone else (BUG-06)
+        if (actorIsAdmin && !isSelf) {
+            const changes = Object.keys(updateData).map((key) =>
+                key === 'password' ? 'Password reset' : `${key}: '${oldUser[key] ?? ''}' -> '${updateData[key]}'`);
+            await logService.logAction(actorId, 'UPDATE_USER', 'Users', oldUser.username, changes.join(' | '), 'info');
+        }
+
+        res.status(200).json({ success: true, message: 'Profile updated', data: toPublicUser(updatedUser) });
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
+            return res.status(409).json({ success: false, message: 'Username or email already in use' });
+        }
+        console.error('updateUser failed:', err);
+        res.status(500).json({ success: false, message: 'Could not update user' });
     }
 };
 
@@ -193,18 +203,21 @@ exports.getAllUsers = async (req, res) => {
 };
 // 8. CREATE (Admin)
 exports.createUser = async (req, res) => {
-    // Re-use auth controller logic or keep separate for Admin only
-    // For now, redirecting to standard create logic
-    const { username, email, password, role } = req.body;
+    // Admin-only (route guard). Same rules as sign-up, plus an explicit, valid role.
+    const { username, email, password, role } = req.body || {};
     try {
-        const hashedPassword = await bcrypt.hash(password, 10);
-        await userModel.create({ username, email, password: hashedPassword, role });
-
-        // ✅ LOGGING
-        if (req.user.role === 'admin') {
-            await logService.logAction(req.user.userId, 'CREATE_USER', 'Users', username, `Admin created new ${role} account.`, 'success');
+        if (!username || !email || typeof password !== 'string' || password.length < MIN_PASSWORD || !ALL_ROLES.includes(role)) {
+            return res.status(400).json({ success: false, message: `username, email, a valid role and a password of ${MIN_PASSWORD}+ characters are required` });
         }
-
-        res.status(201).json({ message: 'User created' });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+        const hashedPassword = await bcrypt.hash(password, 10);
+        await userModel.create({ username, email, password: hashedPassword, role, is_active: true });
+        await logService.logAction(req.user.userId, 'CREATE_USER', 'Users', username, `Admin created new ${role} account.`, 'success');
+        res.status(201).json({ success: true, message: 'User created' });
+    } catch (err) {
+        if (err.code === 'ER_DUP_ENTRY' || err.errno === 1062) {
+            return res.status(409).json({ success: false, message: 'Username or email already in use' });
+        }
+        console.error('createUser failed:', err);
+        res.status(500).json({ success: false, message: 'Could not create user' });
+    }
 };

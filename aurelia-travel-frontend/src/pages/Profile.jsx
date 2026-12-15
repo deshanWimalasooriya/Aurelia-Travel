@@ -70,7 +70,7 @@ export default function Profile() {
 
   // Form & Toggle States
   const [profileData, setProfileData] = useState({
-    username: '', email: '', password: '', phone: '', dob: '', address_line_1: '', city: '', country: ''
+    username: '', email: '', password: '', current_password: '', phone: '', dob: '', address_line_1: '', city: '', country: ''
   });
   const [paymentData, setPaymentData] = useState({
     card_type: '', card_number: '', cvv: '', expiry_date: ''
@@ -121,6 +121,7 @@ export default function Profile() {
             username: user.username || user.first_name || '', 
             email: user.email || '',
             password: '', 
+            current_password: '',
             phone: user.phone || '', 
             dob: formattedDob, // <-- Now strictly YYYY-MM-DD
             address_line_1: user.address_line_1 || '', 
@@ -274,6 +275,7 @@ export default function Profile() {
             username: user.username || user.first_name || '', 
             email: user.email || '',
             password: '', 
+            current_password: '',
             phone: user.phone || '',
             // Safely format the date for the HTML <input type="date">
             dob: user.dob ? new Date(user.dob).toISOString().split('T')[0] : '', 
@@ -328,15 +330,16 @@ export default function Profile() {
       const payload = { ...profileData };
       
       // Clean up empty fields so we don't break backend validation
-      if (!payload.password) delete payload.password;
+      if (!payload.password) { delete payload.password; delete payload.current_password; }
       if (!payload.dob) delete payload.dob; // Don't send empty strings for dates
 
       await api.put(`/users/${user.id || user._id}`, payload);
       await refreshUser(); 
+      setProfileData(prev => ({ ...prev, password: '', current_password: '' }));
       alert("Personal details updated successfully!");
     } catch (err) { 
       console.error(err);
-      alert("Failed to update profile."); 
+      alert(err.response?.data?.message || "Failed to update profile."); 
     } finally { 
       setLoadingProfile(false); 
     }
@@ -709,7 +712,8 @@ export default function Profile() {
                                                         value={profileData.password} 
                                                         onChange={e => setProfileData({...profileData, password: e.target.value})} 
                                                         className="form-input" 
-                                                        minLength={6}
+                                                        minLength={8}
+                                                        autoComplete="new-password"
                                                     />
                                                     <button 
                                                         type="button" 
@@ -721,6 +725,19 @@ export default function Profile() {
                                                     </button>
                                                 </div>
                                             </div>
+                                            {profileData.password && (
+                                                <div className="form-group">
+                                                    <label>Current Password</label>
+                                                    <input
+                                                        type={showPassword ? "text" : "password"}
+                                                        placeholder="Your current password (leave empty if you only use Google sign-in)"
+                                                        value={profileData.current_password}
+                                                        onChange={e => setProfileData({...profileData, current_password: e.target.value})}
+                                                        className="form-input"
+                                                        autoComplete="current-password"
+                                                    />
+                                                </div>
+                                            )}
                                             </div>
 
                                             <div className="form-group">
