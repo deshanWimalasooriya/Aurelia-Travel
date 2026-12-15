@@ -51,11 +51,18 @@ describe('session cookie', () => {
 });
 
 describe('upgrade-to-manager', () => {
-  it('upgrades a traveller', async () => {
-    const user = await createUser();
+  it('upgrades a traveller with a verified email', async () => {
+    const user = await createUser({ is_verified: true });
     const res = await request(app).put('/api/users/upgrade-to-manager').set('Cookie', authCookie(user));
     expect(res.status).toBe(200);
     expect((await db('users').where({ id: user.id }).first()).role).toBe('hotel_manager');
+  });
+
+  it('refuses an unverified traveller (SEC-14)', async () => {
+    const user = await createUser({ is_verified: false });
+    const res = await request(app).put('/api/users/upgrade-to-manager').set('Cookie', authCookie(user));
+    expect(res.status).toBe(403);
+    expect((await db('users').where({ id: user.id }).first()).role).toBe('user');
   });
 
   it('never downgrades an admin', async () => {

@@ -135,11 +135,17 @@ exports.getTravelerDashboard = async (req, res) => {
 exports.upgradeToManager = async (req, res) => {
     try {
         const { userId, role } = req.user;
+        let user = await userModel.findById(userId);
+        // SEC-14: self-service upgrade needs a verified email. New hotels still
+        // need super-admin approval before they go live (hotels.is_active).
+        if (role === 'user' && !user.is_verified) {
+            return res.status(403).json({ success: false, message: 'Please verify your email before becoming a hotel manager.' });
+        }
         // Only travellers are upgraded; never downgrade an admin (role is read from the DB).
         if (role === 'user') {
             await userModel.update(userId, { role: 'hotel_manager' });
+            user = await userModel.findById(userId);
         }
-        const user = await userModel.findById(userId);
         issueSession(res, user); // refresh the cookie so the token matches the new role
 
         res.status(200).json({ success: true, message: 'Upgraded to Hotel Manager', role: user.role });
