@@ -2,39 +2,30 @@ const express = require('express');
 const router = express.Router();
 const authController = require('../controllers/authController');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { loginLimiter, registerLimiter, otpLimiter } = require('../middleware/rateLimiter');
 
-// Public Routes
-router.post('/register', authController.register);
-router.post('/login', authController.login);
-// NEW Google Auth Route
-router.post('/google', authController.googleLogin);
+// --- Sign-up / sign-in (rate limited per endpoint, see rateLimiter.js) ---
+router.post('/register', registerLimiter, authController.register);
+router.post('/login', loginLimiter, authController.login);
+router.post('/google', loginLimiter, authController.googleLogin);
 router.post('/logout', authController.logout);
 
-// Protected Routes (Session Check)
+// --- Session check (called on every page load: never rate limited) ---
 router.get('/me', verifyToken, authController.getCurrentUser);
 
-// --- TWO-FACTOR AUTHENTICATION ROUTES ---
-
-// 1. Generate the QR Code (Requires the user to be logged in)
+// --- Two-factor authentication ---
 router.post('/2fa/generate', verifyToken, authController.generate2FA);
+router.post('/2fa/verify-enable', verifyToken, otpLimiter, authController.verifyAndEnable2FA);
+// Second login step: requires the short-lived pre-auth cookie set by /login.
+router.post('/verify-2fa-login', otpLimiter, authController.verify2FALogin);
 
-// 2. Verify the 6-digit code and permanently enable 2FA
-router.post('/2fa/verify-enable', verifyToken, authController.verifyAndEnable2FA);
-
-// 3. Login verification for 2FA (Public route, user isn't logged in yet)
-router.post('/verify-2fa-login', authController.verify2FALogin);
-
-// Add this under router.post('/login', ...);
+// --- Email verification ---
 router.get('/verify-email/:token', authController.verifyEmail);
-// Add this inside API/routes/authRoutes.js (under your protected routes)
-router.post('/resend-verification', verifyToken, authController.resendVerificationEmail);
+router.post('/resend-verification', verifyToken, otpLimiter, authController.resendVerificationEmail);
 
-// API/routes/authRoutes.js
-router.post('/forgot-password', authController.forgotPassword);
-router.post('/verify-reset-code', authController.verifyResetCode);
-router.post('/reset-password', authController.resetPassword);
-
-// router.post('/whatsapp/request-otp', verifyToken, authController.requestWhatsAppOTP);
-// router.post('/whatsapp/verify-otp', verifyToken, authController.verifyWhatsAppOTP);
+// --- Password reset ---
+router.post('/forgot-password', otpLimiter, authController.forgotPassword);
+router.post('/verify-reset-code', otpLimiter, authController.verifyResetCode);
+router.post('/reset-password', otpLimiter, authController.resetPassword);
 
 module.exports = router;

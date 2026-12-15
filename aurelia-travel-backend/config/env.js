@@ -72,6 +72,14 @@ const config = Object.freeze({
     name: env.DB_NAME,
   }),
 
+  // Requests per window per IP (see API/middleware/rateLimiter.js).
+  rateLimits: Object.freeze({
+    login: Number(env.RATE_LIMIT_LOGIN) || 10,       // failed sign-ins / 15 min
+    register: Number(env.RATE_LIMIT_REGISTER) || 10, // sign-ups / hour
+    otp: Number(env.RATE_LIMIT_OTP) || 10,           // reset/2FA/verification codes / 15 min
+    general: Number(env.RATE_LIMIT_GENERAL) || 300,  // public API calls / minute
+  }),
+
   smtp: Object.freeze({ user: env.SMTP_USER, pass: env.SMTP_PASS }),
   googleClientId: env.GOOGLE_CLIENT_ID,
   cloudinary: Object.freeze({

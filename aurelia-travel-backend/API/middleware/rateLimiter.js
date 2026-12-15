@@ -1,27 +1,53 @@
+/**
+ * Rate limits (per client IP). Limits are configurable through config/env so
+ * tests can raise them; production defaults are deliberately strict.
+ *
+ * Apply them to the specific credential endpoints, NOT to a whole router:
+ * /api/auth/me is called on every page load and must never lock users out.
+ */
 const { rateLimit } = require('express-rate-limit');
+const config = require('../../config/env');
 
-// 1. Strict Auth Limiter (For Login & Register)
-const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 1000, // Limit each IP to 1000 requests per window for testing
-    standardHeaders: true, 
-    legacyHeaders: false,
-    message: { 
-        success: false, 
-        message: "Too many login/register attempts from this IP. Please try again in 15 minutes." 
-    }
-});
-
-// 2. General API Limiter (For all other routes)
-const generalLimiter = rateLimit({
-    windowMs: 1 * 60 * 1000, // 1 minute
-    max: 1000, // Limit each IP to 1000 requests per minute for testing
+const make = (windowMs, max, message, extra = {}) =>
+  rateLimit({
+    windowMs,
+    max,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { 
-        success: false, 
-        message: "You are sending requests too quickly. Please slow down." 
-    }
-});
+    message: { success: false, message },
+    ...extra,
+  });
 
-module.exports = { authLimiter, generalLimiter };
+const FIFTEEN_MIN = 15 * 60 * 1000;
+
+// Failed logins only: successful logins don't count against the user.
+const loginLimiter = make(
+  FIFTEEN_MIN,
+  config.rateLimits.login,
+  'Too many failed sign-in attempts. Please try again in 15 minutes.',
+  { skipSuccessfulRequests: true }
+);
+
+const registerLimiter = make(
+  60 * 60 * 1000,
+  config.rateLimits.register,
+  'Too many accounts created from this network. Please try again later.'
+);
+
+// Password reset codes, email verification resend, 2FA codes.
+const otpLimiter = make(
+  FIFTEEN_MIN,
+  config.rateLimits.otp,
+  'Too many verification attempts. Please try again in 15 minutes.'
+);
+
+const generalLimiter = make(
+  60 * 1000,
+  config.rateLimits.general,
+  'You are sending requests too quickly. Please slow down.'
+);
+
+// Backwards-compatible name.
+const authLimiter = loginLimiter;
+
+module.exports = { loginLimiter, registerLimiter, otpLimiter, generalLimiter, authLimiter };

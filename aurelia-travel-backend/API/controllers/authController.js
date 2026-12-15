@@ -361,46 +361,76 @@ exports.verify2FALogin = async (req, res) => {
 // ==========================================
 // 5. FORGOT PASSWORD FLOW
 // ==========================================
+// Hardened against SEC-06 / SEC-17:
+//  - code from a CSPRNG (crypto.randomInt), valid for 10 minutes
+//  - stored as an HMAC keyed with the server secret (a plain hash of a
+//    6-digit code could be brute-forced offline if the DB leaked)
+//  - at most RESET_MAX_ATTEMPTS wrong guesses, then the code is destroyed
+//  - identical response whether or not the email has an account
+const RESET_TTL_MS = 10 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_REQUESTED_MSG = 'If an account exists for that email, a reset code has been sent.';
+
+const hashResetCode = (userId, code) =>
+    crypto.createHmac('sha256', config.jwt.secret).update(`${userId}:${code}`).digest('hex');
+
+const safeEqualHex = (a, b) => {
+    const x = Buffer.from(String(a), 'hex');
+    const y = Buffer.from(String(b), 'hex');
+    return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+};
+
+/** Checks a reset code and counts failures. Returns the user on success, else null. */
+async function consumeResetAttempt(email, code) {
+    if (typeof email !== 'string' || typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
+    const user = await userModel.findByEmail(email);
+    if (!user || !user.reset_otp || !user.reset_otp_expiry) return null;
+
+    if (new Date() > new Date(user.reset_otp_expiry) || user.reset_otp_attempts >= RESET_MAX_ATTEMPTS) {
+        await userModel.update(user.id, { reset_otp: null, reset_otp_expiry: null, reset_otp_attempts: 0 });
+        return null;
+    }
+
+    if (!safeEqualHex(hashResetCode(user.id, code), user.reset_otp)) {
+        await connection('users').where({ id: user.id }).increment('reset_otp_attempts', 1);
+        return null;
+    }
+    return user;
+}
+
 exports.forgotPassword = async (req, res) => {
+    // Respond first, identically for every email, so neither the body nor the
+    // response time reveals whether an account exists.
+    res.json({ success: true, message: RESET_REQUESTED_MSG });
+
     try {
         const { email } = req.body;
+        if (typeof email !== 'string') return;
         const user = await userModel.findByEmail(email);
-        
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'No account found with that email address.' });
-        }
-        
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-        const expiryDate = new Date();
-        expiryDate.setMinutes(expiryDate.getMinutes() + 10);
-        
-        await userModel.update(user.id, { 
-             reset_otp: otpCode, 
-             reset_otp_expiry: expiryDate 
-         });
-         
+        if (!user || !user.is_active) return;
+
+        const otpCode = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+        await userModel.update(user.id, {
+            reset_otp: hashResetCode(user.id, otpCode),
+            reset_otp_expiry: new Date(Date.now() + RESET_TTL_MS),
+            reset_otp_attempts: 0,
+        });
         await emailService.sendPasswordResetEmail(user.email, otpCode);
-        res.json({ success: true, message: 'Reset code sent to your email.' });
     } catch (err) {
-        console.error("Forgot Password Error:", err);
-        res.status(500).json({ success: false, message: 'Failed to process request.' });
+        console.error('Forgot Password Error:', err);
     }
 };
 
 exports.verifyResetCode = async (req, res) => {
     try {
         const { email, code } = req.body;
-        const user = await userModel.findByEmail(email);
-        
-        if (!user || user.reset_otp !== code) {
-            return res.status(400).json({ success: false, message: 'Invalid verification code.' });
+        const user = await consumeResetAttempt(email, code);
+        if (!user) {
+            return res.status(400).json({ success: false, message: 'Invalid or expired code.' });
         }
-        if (new Date() > new Date(user.reset_otp_expiry)) {
-            return res.status(400).json({ success: false, message: 'Code has expired. Please request a new one.' });
-        }
-        
         res.json({ success: true, message: 'Code verified successfully.' });
     } catch (err) {
+        console.error('Verify Reset Code Error:', err);
         res.status(500).json({ success: false, message: 'Verification failed.' });
     }
 };
@@ -408,22 +438,26 @@ exports.verifyResetCode = async (req, res) => {
 exports.resetPassword = async (req, res) => {
     try {
         const { email, code, newPassword } = req.body;
-        const user = await userModel.findByEmail(email);
-        
-        if (!user || user.reset_otp !== code) {
-            return res.status(400).json({ success: false, message: 'Invalid or expired request.' });
+        if (typeof newPassword !== 'string' || newPassword.length < 8) {
+            return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
         }
-        
+
+        const user = await consumeResetAttempt(email, code);
+        if (!user) {
+            return res.status(400).json({ success: false, message: 'Invalid or expired code.' });
+        }
+
         const hashedPassword = await bcrypt.hash(newPassword, 10);
-        
-        await userModel.update(user.id, { 
-             password: hashedPassword, 
-             reset_otp: null, 
-             reset_otp_expiry: null 
-         });
-         
+        await userModel.update(user.id, {
+            password: hashedPassword,
+            reset_otp: null,
+            reset_otp_expiry: null,
+            reset_otp_attempts: 0,
+        });
+
         res.json({ success: true, message: 'Password reset successful!' });
     } catch (err) {
+        console.error('Reset Password Error:', err);
         res.status(500).json({ success: false, message: 'Failed to reset password.' });
     }
 };
