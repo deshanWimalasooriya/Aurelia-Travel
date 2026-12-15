@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken'); // Declared ONLY ONCE here
 const config = require('../../config/env');
 const { toPublicUser } = require('../utils/serializers');
+const { issueSession, clearSession } = require('../services/sessionService');
 const crypto = require('crypto');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
@@ -13,7 +13,7 @@ const emailService = require('../services/emailService');
 const connection = require('../../config/db'); // Your Knex instance
 
 // Initialize the Google Client
-const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const client = new OAuth2Client(config.googleClientId);
 
 
 // ==========================================
@@ -146,11 +146,16 @@ exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
     
-    const user = await userModel.findByEmail(email);
-    if (!user) {
+    if (typeof email !== 'string' || typeof password !== 'string') {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
-    
+
+    const user = await userModel.findByEmail(email);
+    // Google-only accounts have no password hash; bcrypt would throw on null.
+    if (!user || !user.password) {
+        return res.status(401).json({ success: false, message: 'Invalid credentials' });
+    }
+
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
@@ -168,19 +173,8 @@ exports.login = async (req, res) => {
          });
     }
     
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, role: user.role },
-      config.jwt.secret,
-      { expiresIn: '24h' }
-    );
-    
-    res.cookie('token', token, {
-      httpOnly: true, 
-      secure: false, 
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000 
-     });
-     
+    issueSession(res, user);
+
     res.json({
       success: true,
       message: 'Login successful',
@@ -200,7 +194,7 @@ exports.login = async (req, res) => {
 };
 
 exports.logout = (req, res) => {
-  res.clearCookie('token');
+  clearSession(res);
   res.json({ success: true, message: 'Logged out successfully' });
 };
 
@@ -225,7 +219,7 @@ exports.googleLogin = async (req, res) => {
 
         const ticket = await client.verifyIdToken({
             idToken: token,
-            audience: process.env.GOOGLE_CLIENT_ID,
+            audience: config.googleClientId,
         });
 
         const payload = ticket.getPayload();
@@ -249,18 +243,11 @@ exports.googleLogin = async (req, res) => {
             user = await connection('users').where({ id: newUserId }).first();
         }
 
-        const appToken = jwt.sign(
-            { userId: user.id, email: user.email, role: user.role },
-            config.jwt.secret,
-            { expiresIn: '7d' }
-        );
+        if (!user.is_active) {
+            return res.status(403).json({ success: false, message: 'Account is deactivated' });
+        }
 
-        res.cookie('token', appToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-        });
+        issueSession(res, user);
 
         return res.status(200).json({
             success: true,
@@ -347,20 +334,9 @@ exports.verify2FALogin = async (req, res) => {
          });
          
         if (verified) {
-            const jwtToken = jwt.sign(
-                { userId: user.id, email: user.email, role: user.role },
-                config.jwt.secret,
-                { expiresIn: '24h' }
-            );
-            
-            res.cookie('token', jwtToken, {
-                httpOnly: true, 
-                secure: false, 
-                sameSite: 'lax',
-                maxAge: 24 * 60 * 60 * 1000 
-             });
-             
-            return res.status(200).json({ 
+            issueSession(res, user);
+
+            return res.status(200).json({
                  success: true, 
                  message: "Login successful",
                 user: {

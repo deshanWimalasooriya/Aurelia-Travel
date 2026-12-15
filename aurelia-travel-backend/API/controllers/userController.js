@@ -2,9 +2,8 @@ const userModel = require('../models/userModel');
 const bookingModel = require('../models/bookingModel'); // Needed for Dashboard
 const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
-const config = require('../../config/env');
 const { toPublicUser } = require('../utils/serializers');
+const { issueSession } = require('../services/sessionService');
 
 // 1a. GET CURRENT USER
 exports.getMe = async (req, res) => {
@@ -132,31 +131,21 @@ exports.getTravelerDashboard = async (req, res) => {
     }
 };
 
-// 4. MANAGER UPGRADE (Preserved)
-// 4. MANAGER UPGRADE (Updated to issue a new token)
+// 4. MANAGER UPGRADE (traveller -> hotel_manager when listing a property)
 exports.upgradeToManager = async (req, res) => {
     try {
-        const userId = req.user.userId;
-        await userModel.update(userId, { role: 'hotel_manager' }); 
+        const { userId, role } = req.user;
+        // Only travellers are upgraded; never downgrade an admin (role is read from the DB).
+        if (role === 'user') {
+            await userModel.update(userId, { role: 'hotel_manager' });
+        }
+        const user = await userModel.findById(userId);
+        issueSession(res, user); // refresh the cookie so the token matches the new role
 
-        // 1. Generate a brand new token with the new role
-        const token = jwt.sign(
-            { userId: userId, email: req.user.email, role: 'hotel_manager' },
-            config.jwt.secret,
-            { expiresIn: '24h' }
-        );
-
-        // 2. Set the new token in the user's browser cookie
-        res.cookie('token', token, {
-            httpOnly: true,
-            secure: false, // Make sure this is false for localhost development
-            sameSite: 'lax',
-            maxAge: 24 * 60 * 60 * 1000 // 1 Day
-        });
-
-        res.status(200).json({ success: true, message: 'Upgraded to Hotel Manager', role: 'hotel_manager' });
+        res.status(200).json({ success: true, message: 'Upgraded to Hotel Manager', role: user.role });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('upgradeToManager error:', err);
+        res.status(500).json({ success: false, message: 'Upgrade failed' });
     }
 };
 
