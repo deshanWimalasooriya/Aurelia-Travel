@@ -20,7 +20,7 @@ jobs:
     defaults:
       run:
         # This tells GitHub Actions to run all commands inside your frontend folder
-        working-directory: ./aurelia-travel-frontend
+        working-directory: ./frontend
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 20
           cache: 'npm'
-          cache-dependency-path: ./aurelia-travel-frontend/package-lock.json
+          cache-dependency-path: ./frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
@@ -42,7 +42,7 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           # This tells GitHub where Vite dumped the compiled files
-          path: ./aurelia-travel-frontend/dist
+          path: ./frontend/dist
 
   deploy:
     environment:

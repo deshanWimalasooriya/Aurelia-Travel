@@ -1,0 +1,79 @@
+package com.aureliatravel.backend.controller;
+
+import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.service.BookingService;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/bookings")
+public class BookingController {
+
+    private final BookingService bookingService;
+
+    public BookingController(BookingService bookingService) {
+        this.bookingService = bookingService;
+    }
+
+    @PostMapping("/guest")
+    public Map<String, Object> createGuestBooking(@RequestBody Map<String, Object> req) {
+        return bookingService.createBooking(req, null);
+    }
+
+    @PutMapping("/guest/{id}/confirm")
+    public Map<String, Object> confirmGuestBooking(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> req) {
+        return bookingService.confirmBooking(id, req);
+    }
+
+    @PostMapping
+    public Map<String, Object> createBooking(
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return bookingService.createBooking(req, principal);
+    }
+
+    @PutMapping("/{id}/confirm")
+    public Map<String, Object> confirmBooking(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> req) {
+        return bookingService.confirmBooking(id, req);
+    }
+
+    @GetMapping("/my-bookings")
+    public Map<String, Object> myBookings(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        List<Map<String, Object>> bookings = bookingService.myBookings(principal);
+        return Map.of("success", true, "data", bookings);
+    }
+
+    @GetMapping("/manager/all")
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> managerBookings(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        return Map.of("success", true, "data", bookingService.managerBookings(principal));
+    }
+
+    @GetMapping("/hotel/{hotelId}")
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> hotelBookings(@PathVariable Long hotelId) {
+        return Map.of("success", true, "data", bookingService.hotelBookings(hotelId));
+    }
+
+    @PutMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> updateStatus(@PathVariable Long id, @RequestBody Map<String, Object> req) {
+        return bookingService.updateStatus(id, String.valueOf(req.getOrDefault("status", "confirmed")));
+    }
+
+    @GetMapping("/{id}")
+    public Map<String, Object> getBooking(@PathVariable Long id) {
+        return Map.of("success", true, "data", bookingService.getById(id));
+    }
+
+    @DeleteMapping("/{id}")
+    public Map<String, Object> deleteBooking(@PathVariable Long id) {
+        bookingService.cancelAndDelete(id);
+        return Map.of("success", true, "message", "Booking cancelled and deleted");
+    }
+}

@@ -1,0 +1,70 @@
+services:
+  ml-model:
+    build:
+      context: ./ml-model
+      dockerfile: Dockerfile
+    container_name: aurelia-ml-model
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./ml-model/.env
+    environment:
+      PORT: "8000"
+      MODEL_ARTIFACT_PATH: "/app/models/trip_ranker.joblib"
+    volumes:
+      - ./ml-model/models:/app/models
+    networks:
+      - aurelia-network
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ml/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: aurelia-backend
+    ports:
+      - "8080:8080"
+    env_file:
+      - ./backend/.env
+    environment:
+      SERVER_PORT: "8080"
+      ML_SERVICE_URL: "http://ml-model:8000"
+    depends_on:
+      ml-model:
+        condition: service_healthy
+    networks:
+      - aurelia-network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/actuator/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  frontend:
+    image: node:22-alpine
+    container_name: aurelia-frontend
+    profiles:
+      - with-frontend
+    working_dir: /app
+    volumes:
+      - ./frontend:/app
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: "http://localhost:8080/api"
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - aurelia-network
+
+networks:
+  aurelia-network:
+    driver: bridge

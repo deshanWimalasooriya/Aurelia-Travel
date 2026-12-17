@@ -1,0 +1,40 @@
+# Dependencies & Virtual Environments
+node_modules/
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build Artifacts
+dist/
+dist-ssr/
+target/
+build/
+*.jar
+!backend/gradle/wrapper/gradle-wrapper.jar
+
+# ML Model Artifacts (downloaded/trained at runtime or stored in Supabase Storage)
+*.joblib
+*.pkl
+ml-model/models/*.joblib
+ml-model/training/*.csv
+ml-model/training/*.parquet
+
+# Environment Variables (NEVER commit secrets)
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Logs & OS Files
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

@@ -1,0 +1,95 @@
+/* =========================================
+   SURPRISE SMART PLAN PAGE (MAP + FLOATING PLANNER)
+   ========================================= */
+
+.travel-plan-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+}
+
+/* Custom Range Slider matching reference aesthetic */
+.custom-slider-track {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.custom-slider-track::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2.5px solid #ffffff;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.custom-slider-track::-webkit-slider-thumb:hover {
+  transform: scale(1.18);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.6);
+}
+
+.custom-slider-track::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2.5px solid #ffffff;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.45);
+}
+
+/* Custom Mystery "?" Marker DivIcon */
+.custom-mystery-marker {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+@keyframes mysteryHaloPulse {
+  0%, 100% {
+    transform: translate(-50%, -50%) scale(1);
+    box-shadow: 0 0 0 6px rgba(59, 130, 246, 0.22), 0 0 0 12px rgba(59, 130, 246, 0.08);
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.06);
+    box-shadow: 0 0 0 9px rgba(59, 130, 246, 0.28), 0 0 0 18px rgba(59, 130, 246, 0.02);
+  }
+}
+
+.mystery-pin-badge {
+  animation: mysteryHaloPulse 2.6s ease-in-out infinite;
+}
+
+.mystery-pin-badge--scanning {
+  animation: mysteryHaloPulse 0.9s ease-in-out infinite;
+}
+
+/* Subtle Thin Scrollbar for Floating Glass Card */
+.floating-glass-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+}
+
+.floating-glass-scroll::-webkit-scrollbar {
+  width: 4px;
+}
+
+.floating-glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+
+[data-theme='dark'] .floating-glass-scroll::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.55);
+}
