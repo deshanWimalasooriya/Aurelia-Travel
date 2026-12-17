@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+target/
+.git/
+*.log
+*.dump
+*.dumpstream
+.DS_Store
+Thumbs.db

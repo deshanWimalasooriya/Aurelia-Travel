@@ -1,3 +1,10 @@
+# Environment variables
+.env
+.env.*
+!.env.example
+.firebase/
+firebase-debug*.log
+
 # Logs
 logs
 *.log

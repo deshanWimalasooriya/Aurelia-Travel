@@ -1,0 +1,52 @@
+name: ML Service CI/CD - Python FastAPI
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "ml-model/**"
+      - ".github/workflows/ml-model-cicd.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "ml-model/**"
+      - ".github/workflows/ml-model-cicd.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ml-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-deploy:
+    name: Verify, Test & Deploy ML Service
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./ml-model
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: ./ml-model/requirements.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Verify Python bytecode compilation
+        run: python -m compileall app
+
+      - name: Run FastAPI & Dijkstra smoke/unit tests
+        run: pytest -v
+
+      - name: Trigger ML service cloud deployment hook
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.ML_DEPLOY_HOOK_URL != ''
+        run: curl -fsSL -X POST "${{ secrets.ML_DEPLOY_HOOK_URL }}"

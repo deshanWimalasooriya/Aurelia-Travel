@@ -1,0 +1,47 @@
+name: Backend CI/CD - Spring Boot Java 25
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-cicd.yml"
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-cicd.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-package-deploy:
+    name: Test, Package & Deploy Backend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "25"
+          cache: "maven"
+
+      - name: Run unit & security test suite
+        run: mvn -B test
+
+      - name: Package executable JAR
+        run: mvn -B package -DskipTests
+
+      - name: Trigger backend cloud deployment hook
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.BACKEND_DEPLOY_HOOK_URL != ''
+        run: curl -fsSL -X POST "${{ secrets.BACKEND_DEPLOY_HOOK_URL }}"
