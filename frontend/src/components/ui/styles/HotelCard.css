@@ -1,0 +1,5 @@
+/* Minimal structural helpers for frameless boutique hotel cards */
+.aurelia-hotel-card {
+  color: inherit;
+  height: 100%;
+}

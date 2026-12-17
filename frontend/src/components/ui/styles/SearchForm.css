@@ -1,0 +1,208 @@
+/* Refined pill search bar matching boutique hospitality aesthetic */
+.search-form-container {
+  display: flex;
+  align-items: center;
+  background: var(--color-surface);
+  padding: 8px 10px 8px 20px;
+  border-radius: 9999px;
+  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(226, 232, 240, 0.85);
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  gap: 6px;
+  position: relative;
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+
+[data-theme='dark'] .search-form-container {
+  box-shadow: 0 20px 45px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(51, 65, 85, 0.85);
+}
+
+.search-form-container:focus-within {
+  box-shadow: 0 22px 48px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(148, 163, 184, 0.7);
+}
+
+.search-group {
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  border-radius: 28px;
+  transition: background-color 0.2s ease;
+}
+
+.search-group:hover {
+  background-color: rgba(148, 163, 184, 0.08);
+}
+
+.search-group label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  cursor: pointer;
+}
+
+.label-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.search-group:focus-within .label-icon {
+  color: #1e3a8a;
+}
+
+[data-theme='dark'] .search-group:focus-within .label-icon {
+  color: #93c5fd;
+}
+
+.input-wrapper {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.input-wrapper input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+}
+
+.input-wrapper input::placeholder {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.destination-group {
+  flex: 1.6;
+  min-width: 210px;
+}
+
+.date-group {
+  flex: 1;
+  min-width: 150px;
+}
+
+.date-input-field {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+  color-scheme: light;
+}
+
+[data-theme='dark'] .date-input-field {
+  color-scheme: dark;
+}
+
+.guest-group {
+  width: 96px;
+  flex-shrink: 0;
+}
+
+.guest-input {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.divider-vertical {
+  width: 1px;
+  height: 32px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+/* Ocean Blue Editorial CTA */
+.search-submit-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  height: 50px;
+  padding: 0 26px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.search-submit-btn:hover {
+  background: #1d4ed8;
+  box-shadow: 0 6px 16px -4px rgba(37, 99, 235, 0.35);
+}
+
+[data-theme='dark'] .search-submit-btn {
+  background: #3b82f6;
+}
+
+[data-theme='dark'] .search-submit-btn:hover {
+  background: #2563eb;
+}
+
+.search-submit-btn:active {
+  transform: scale(0.97);
+}
+
+.search-submit-btn.loading {
+  cursor: not-allowed;
+  width: 50px;
+  padding: 0;
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 900px) {
+  .search-form-container {
+    flex-direction: column;
+    border-radius: 24px;
+    align-items: stretch;
+    padding: 14px;
+    gap: 8px;
+  }
+
+  .divider-vertical {
+    display: none;
+  }
+
+  .destination-group,
+  .date-group,
+  .guest-group {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .search-submit-btn {
+    width: 100%;
+    margin-left: 0;
+    border-radius: 14px;
+  }
+}

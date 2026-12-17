@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* --- AURELIA PREMIUM DESIGN SYSTEM --- */
+:root {
+  /* Editorial Hospitality Palette (Zero Purple, Zero Neon) */
+  --color-primary: #2563eb;       /* Ocean Blue */
+  --color-primary-hover: #1d4ed8; 
+  --color-ice: #eff6ff;           /* Ice Blue */
+  --color-dark: #0f172a;          /* Deep Slate */
+  --color-dark-hover: #1e293b;
+  --color-accent: #d97706;        /* Warm Amber */
+  --color-background: #f8fafc;    /* Soft Alabaster */
+  --color-surface: #ffffff;       /* Pure White */
+  
+  /* Ink Hierarchy */
+  --text-main: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  
+  /* Architectural Borders */
+  --border-subtle: #e2e8f0;
+  
+  /* UI Elements */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-pill: 9999px;
+  
+  /* Whisper-Light Shadows */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 14px -2px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 12px 28px -6px rgba(15, 23, 42, 0.09);
+  --glass-border: 1px solid rgba(226, 232, 240, 0.8);
+  
+  --font-main: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-display: 'Playfair Display', Georgia, serif;
+  --transition-smooth: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+[data-theme='dark'] {
+  --color-background: #020617;    /* Deep Slate 950 */
+  --color-surface: #0f172a;       /* Slate 900 */
+  --text-main: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border-subtle: #1e293b;       /* Slate 800 */
+  --glass-border: 1px solid #1e293b;
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 20px -4px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 16px 32px -6px rgba(0, 0, 0, 0.55);
+}
+
+.font-serif {
+  font-family: var(--font-display);
+}
+
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: var(--font-main);
+    background-color: var(--color-background);
+    color: var(--text-main);
+    -webkit-font-smoothing: antialiased;
+
+    /* --- NEW: Scales entire website to 80% --- */
+    zoom: 0.8; 
+    -moz-transform: scale(0.8);
+    -moz-transform-origin: top center;
+
+    overflow-x: hidden;
+  }
+
+  /* Force Base Form Inputs to be Visible without overriding Tailwind utilities */
+  input, select, textarea {
+    color: var(--text-main);
+    background-color: var(--color-surface);
+    color-scheme: light;
+    font-family: var(--font-main);
+  }
+
+  [data-theme='dark'] input,
+  [data-theme='dark'] select,
+  [data-theme='dark'] textarea {
+    color-scheme: dark;
+  }
+}
+
+.container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+/* Base Form Inputs */
+.form-input {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid #cbd5e1;
+  border-radius: var(--radius-sm);
+  font-size: 0.95rem;
+  transition: var(--transition-smooth);
+}
+
+.form-input:focus {
+  border-color: var(--color-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.input-with-icon {
+  padding-left: 45px !important;
+}
+
+/* --- 80% SCALING & FULL-SCREEN FIX --- */
+#root {
+    width: 125vw !important;
+    height: 125vh !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+}

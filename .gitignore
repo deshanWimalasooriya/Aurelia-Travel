@@ -1,0 +1,51 @@
+# Secrets & Local Env (NEVER commit)
+.env
+.env.*
+!.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/
+.firebase/
+firebase-debug*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Java / Maven
+target/
+backend/target/
+*.class
+*.jar
+!backend/gradle/wrapper/gradle-wrapper.jar
+*.dump
+*.dumpstream
+hs_err_pid*.log
+
+# Python / ML
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+ml-model/training/*.csv
+ml-model/training/*.parquet
+
+# Logs, Temp, IDE & OS Junk
+logs/
+*.log
+*.tmp
+*.bak
+*~
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
