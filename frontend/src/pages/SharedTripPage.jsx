@@ -15,7 +15,7 @@ import Button from '../components/common/Button';
 const CATEGORY_STYLES = {
   nature: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800',
   history: 'bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800',
-  culture: 'bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 border-purple-200 dark:border-purple-800',
+  culture: 'bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800',
   adventure: 'bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-400 border-orange-200 dark:border-orange-800',
   relaxation: 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-600 dark:text-cyan-400 border-cyan-200 dark:border-cyan-800'
 };
@@ -164,7 +164,7 @@ export default function SharedTripPage() {
       {/* ==================================================================== */}
       {/* 1. TOP GLASSMORPHIC CTA BANNER */}
       {/* ==================================================================== */}
-      <div className="sticky top-0 z-40 backdrop-blur-xl bg-gradient-to-r from-blue-900/95 via-indigo-900/95 to-slate-900/95 text-white border-b border-white/10 px-6 py-3.5 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div className="sticky top-0 z-40 backdrop-blur-md bg-slate-900/95 text-white border-b border-slate-800 px-6 py-3.5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 text-center sm:text-left">
           <div className="w-8 h-8 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center text-blue-300 flex-shrink-0">
             <Sparkles size={16} />

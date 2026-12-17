@@ -698,9 +698,9 @@ export default function PropertyOnboarding() {
                                                         <div>
                                                             <strong style={{color: 'var(--color-dark)', fontSize: '1.05rem'}}>{room.title}</strong> <span style={{fontSize: '0.85rem', color: 'var(--text-muted)'}}>({room.type} • {room.view})</span>
                                                             <div style={{fontSize: '0.85rem', color: 'var(--text-secondary)', marginTop: '6px', display: 'flex', gap: '12px'}}>
-                                                                <span>👥 Max {room.adults} Adults</span>
-                                                                <span>🔑 {room.quantity} Unit(s) Available</span>
-                                                                <span>✨ {room.roomAmenities.length + room.bathroomAmenities.length} Features</span>
+                                                                <span>Max {room.adults} Adults</span>
+                                                                <span>{room.quantity} Unit(s) Available</span>
+                                                                <span>{room.roomAmenities.length + room.bathroomAmenities.length} Features</span>
                                                             </div>
                                                         </div>
                                                         <div style={{fontWeight: '800', fontSize: '1.2rem', color: 'var(--color-primary)'}}>${room.price}<span style={{fontSize:'0.8rem', color:'var(--text-muted)'}}>/nt</span></div>

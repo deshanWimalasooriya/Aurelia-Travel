@@ -1,11 +1,12 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence, Reorder } from 'framer-motion';
 import {
   Sparkles, Calendar, Users, Car, Bus, MapPin, BedDouble,
   Trash2, RefreshCw, ArrowUp, ArrowDown, GripVertical,
-  Edit3, Check, X, DollarSign, Clock, Compass, Search,
-  Route, CheckCircle2, ArrowLeft, Plus, Star
+  Edit3, Check, X, Clock, Compass, Search,
+  Route, CheckCircle2, ArrowLeft, Plus, Star, Navigation,
+  Play, Flag, ChevronDown, ChevronUp, Radio, CloudSun
 } from 'lucide-react';
 
 import SurpriseTripMap from '../components/smart-plan/SurpriseTripMap';
@@ -16,31 +17,45 @@ import {
   getAlternativeStops,
   recalculateTripTotals
 } from '../data/dummySurpriseTrips';
-import { smartPlanAPI, tripAPI } from '../services/api';
-import { normalizeServerStop, serializeUiTripForBackend } from '../utils/tripMapper';
+import { smartPlanAPI, tripAPI, toArray } from '../services/api';
+import {
+  normalizeServerStop,
+  normalizeServerTripToUi,
+  serializeUiTripForBackend
+} from '../utils/tripMapper';
 
 const STORAGE_KEY = 'aurelia_active_trip';
 
 const EXTEND_LOADING_STEPS = [
   { label: 'Finding unvisited nearby Sri Lankan gems...', icon: Compass },
   { label: 'Matching extra nights & seamless route stops...', icon: Search },
-  { label: 'Extending your ordered itinerary & map polyline...', icon: Route }
+  { label: 'Extending your Dijkstra shortest-path route...', icon: Route }
 ];
+
+function calcDistanceKm(lat1, lng1, lat2, lng2) {
+  const r = 6371;
+  const p1 = (Number(lat1) * Math.PI) / 180;
+  const p2 = (Number(lat2) * Math.PI) / 180;
+  const dp = ((Number(lat2) - Number(lat1)) * Math.PI) / 180;
+  const dl = ((Number(lng2) - Number(lng1)) * Math.PI) / 180;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function loadInitialTrip(locationState) {
   if (locationState?.trip) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(locationState.trip));
-    } catch (e) {
-      // Ignore storage quota issues
+    } catch {
+      // Ignore quota errors
     }
-    return recalculateTripTotals(locationState.trip);
+    return recalculateTripTotals(locationState.trip, false);
   }
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      return recalculateTripTotals(JSON.parse(raw));
+      return recalculateTripTotals(JSON.parse(raw), false);
     }
   } catch (e) {
     console.warn('Could not parse saved trip from localStorage:', e);
@@ -65,8 +80,18 @@ export default function TripDashboard() {
   const [editingNoteUid, setEditingNoteUid] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
 
-  // Swap modal state
+  // Swap modal & Add Stop modal states
   const [swapTarget, setSwapTarget] = useState(null); // { dayNumber, stop }
+  const [addStopDay, setAddStopDay] = useState(null); // dayNumber or null
+  const [remoteAlternatives, setRemoteAlternatives] = useState([]);
+  const [loadingAlternatives, setLoadingAlternatives] = useState(false);
+  const [isRecalculating, setIsRecalculating] = useState(false);
+
+  // Live GPS Tracking state
+  const [gpsStatus, setGpsStatus] = useState('idle'); // idle | watching | simulated | denied | unsupported
+  const [gpsTelemetry, setGpsTelemetry] = useState(null);
+  const [showDemoGps, setShowDemoGps] = useState(false);
+  const lastGpsSyncRef = useRef(0);
 
   // Extend Trip drawer state
   const [isExtendOpen, setIsExtendOpen] = useState(false);
@@ -76,10 +101,10 @@ export default function TripDashboard() {
 
   // Toast feedback
   const [toastMsg, setToastMsg] = useState(null);
-  const showToast = (msg) => {
+  const showToast = useCallback((msg) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3200);
-  };
+    setTimeout(() => setToastMsg(null), 3500);
+  }, []);
 
   // Persist every trip customization to localStorage
   useEffect(() => {
@@ -109,21 +134,181 @@ export default function TripDashboard() {
     };
   }, []);
 
-  // Build global stop number lookup matching SurpriseTripMap pins (1, 2, 3...)
-  const placeNumberByUid = useMemo(() => {
-    const map = {};
-    let count = 0;
-    (trip?.days || []).forEach(day => {
-      (day.stops || []).forEach((stop, idx) => {
-        if (stop.type === 'place') {
-          count += 1;
-          const key = stop.uid || `${stop.id}-${day.dayNumber}-${idx}`;
-          map[key] = count;
-        }
+  // Fetch remote swap / add-stop alternatives cleanly when modal opens
+  useEffect(() => {
+    const activeModal = swapTarget
+      ? { type: swapTarget.stop.type, dayNumber: swapTarget.dayNumber }
+      : addStopDay
+        ? { type: 'place', dayNumber: addStopDay }
+        : null;
+
+    if (!activeModal || !trip) {
+      setRemoteAlternatives([]);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingAlternatives(true);
+
+    const usedNumericIds = [];
+    (trip.days || []).forEach(d => {
+      (d.stops || []).forEach(s => {
+        const ref = Number(s.reference_id || s.id);
+        if (Number.isFinite(ref)) usedNumericIds.push(ref);
       });
     });
-    return map;
+
+    smartPlanAPI.getAlternatives({
+      city: trip.destination,
+      type: activeModal.type,
+      excludeIds: usedNumericIds.join(',')
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const rows = toArray(res?.data, 'data');
+        if (rows.length > 0) {
+          setRemoteAlternatives(rows.map((item, idx) => normalizeServerStop(item, activeModal.dayNumber, idx)));
+        } else {
+          setRemoteAlternatives([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteAlternatives([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingAlternatives(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [swapTarget, addStopDay, trip]);
+
+  // Flatten ordered stops for Live GPS progress & stepper
+  const flatStops = useMemo(() => {
+    const list = [];
+    let placeNum = 0;
+    (trip?.days || []).forEach(day => {
+      (day.stops || []).forEach((stop, idx) => {
+        const isPlace = stop.type === 'place';
+        if (isPlace) placeNum += 1;
+        list.push({
+          ...stop,
+          dayNumber: day.dayNumber,
+          placeSeq: isPlace ? placeNum : null,
+          globalIndex: list.length,
+          flatKey: stop.uid || `${stop.id}-${day.dayNumber}-${idx}`
+        });
+      });
+    });
+    return list;
   }, [trip]);
+
+  const placeNumberByUid = useMemo(() => {
+    const map = {};
+    flatStops.forEach(s => {
+      if (s.placeSeq) map[s.flatKey] = s.placeSeq;
+    });
+    return map;
+  }, [flatStops]);
+
+  // Send GPS position to backend PATCH /api/trips/{id}/location (+ local proximity fallback)
+  const syncLiveCoordinates = useCallback(async (lat, lng, isSimulation = false) => {
+    if (!trip) return;
+    if (isSimulation) setGpsStatus('simulated');
+
+    const numericId = Number(trip.id);
+    if (Number.isFinite(numericId)) {
+      try {
+        const res = await tripAPI.updateLocation(numericId, { latitude: lat, longitude: lng });
+        if (res?.data?.success) {
+          const idx = Number(res.data.currentStopIndex || 0);
+          setGpsTelemetry({
+            currentStopIndex: idx,
+            activeStop: res.data.activeStop,
+            nextStop: res.data.nextStop,
+            distanceToActiveKm: res.data.distanceToActiveKm,
+            distanceToNextKm: res.data.distanceToNextKm,
+            withinStopRadius: res.data.withinStopRadius,
+            progressPercent: res.data.progressPercent
+          });
+          setTrip(prev => prev ? { ...prev, currentStopIndex: idx, lastKnownLat: lat, lastKnownLng: lng } : prev);
+          if (res.data.activeStop) {
+            setFocusedStop({
+              ...res.data.activeStop,
+              lat: Number(res.data.activeStop.latitude ?? res.data.activeStop.lat),
+              lng: Number(res.data.activeStop.longitude ?? res.data.activeStop.lng)
+            });
+          }
+          return;
+        }
+      } catch {
+        // Engage local proximity tracking fallback cleanly
+      }
+    }
+
+    // Local proximity computation (offline / guest trip)
+    if (flatStops.length > 0) {
+      let closestIdx = 0;
+      let closestDist = Infinity;
+      flatStops.forEach((s, i) => {
+        const d = calcDistanceKm(lat, lng, s.lat, s.lng);
+        if (d < closestDist) {
+          closestDist = d;
+          closestIdx = i;
+        }
+      });
+      const chosenIdx = closestDist <= 2.5
+        ? closestIdx
+        : Math.max(Number(trip.currentStopIndex || 0), closestIdx);
+      const boundedIdx = Math.min(flatStops.length - 1, Math.max(0, chosenIdx));
+      const activeStop = flatStops[boundedIdx];
+      const nextStop = boundedIdx + 1 < flatStops.length ? flatStops[boundedIdx + 1] : null;
+      const distNext = nextStop ? Math.round(calcDistanceKm(lat, lng, nextStop.lat, nextStop.lng) * 100) / 100 : 0;
+      const progressPercent = Math.round(((boundedIdx + 1) * 100) / flatStops.length);
+
+      setGpsTelemetry({
+        currentStopIndex: boundedIdx,
+        activeStop,
+        nextStop,
+        distanceToActiveKm: Math.round(closestDist * 100) / 100,
+        distanceToNextKm: distNext,
+        withinStopRadius: closestDist <= 2.5,
+        progressPercent
+      });
+      setTrip(prev => prev ? { ...prev, currentStopIndex: boundedIdx, lastKnownLat: lat, lastKnownLng: lng } : prev);
+      if (activeStop) setFocusedStop(activeStop);
+    }
+  }, [trip, flatStops]);
+
+  // Activate navigator.geolocation.watchPosition when trip status === 'ACTIVE'
+  useEffect(() => {
+    if (!trip || String(trip.status || '').toUpperCase() !== 'ACTIVE') {
+      setGpsStatus('idle');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('unsupported');
+      return;
+    }
+
+    setGpsStatus('watching');
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const now = Date.now();
+        if (now - lastGpsSyncRef.current < 4000) return;
+        lastGpsSyncRef.current = now;
+        syncLiveCoordinates(pos.coords.latitude, pos.coords.longitude, false);
+      },
+      () => {
+        setGpsStatus(prev => (prev === 'simulated' ? 'simulated' : 'denied'));
+      },
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [trip?.id, trip?.status, syncLiveCoordinates]);
 
   // Budget Health Calculations
   const budgetStats = useMemo(() => {
@@ -150,49 +335,132 @@ export default function TripDashboard() {
     return { target, total, percentUsed, barColor, badgeClass, statusText };
   }, [trip]);
 
-  // Swap Alternatives
+  // Combined Swap / Add Alternatives
   const swapOptions = useMemo(() => {
-    if (!swapTarget || !trip) return [];
+    const modalType = swapTarget ? swapTarget.stop.type : addStopDay ? 'place' : null;
+    if (!modalType || !trip) return [];
+    if (remoteAlternatives.length > 0) return remoteAlternatives;
     const usedIds = [];
     (trip.days || []).forEach(d => {
       (d.stops || []).forEach(s => usedIds.push(s.id));
     });
-    return getAlternativeStops(trip.destination, swapTarget.stop.type, usedIds);
-  }, [swapTarget, trip]);
+    return getAlternativeStops(trip.destination, modalType, usedIds);
+  }, [swapTarget, addStopDay, trip, remoteAlternatives]);
 
   // ==========================================================================
-  // CUSTOMIZATION HANDLERS
+  // CORE: AUTO-RECALCULATE DIJKSTRA ROUTE + BEHAVIOR MONITOR SYNC
   // ==========================================================================
-  const updateTripSafely = (updater) => {
-    setTrip(prev => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      return recalculateTripTotals(next);
-    });
+  const syncCustomizeAndRecalculate = async (updatedTrip, explicitEvents = [], customToast = null) => {
+    const locallyRecalc = recalculateTripTotals(updatedTrip, true);
+    setTrip(locallyRecalc);
+
+    const numericId = Number(updatedTrip?.id);
+    if (!Number.isFinite(numericId)) {
+      if (customToast) showToast(customToast);
+      return;
+    }
+
+    setIsRecalculating(true);
+    try {
+      const payload = serializeUiTripForBackend(locallyRecalc);
+      if (explicitEvents.length > 0) payload.events = explicitEvents;
+      const res = await tripAPI.customizeTrip(numericId, payload);
+      if (res?.data?.success && res.data.data) {
+        const synced = recalculateTripTotals(normalizeServerTripToUi(res.data.data, locallyRecalc), false);
+        setTrip(synced);
+        const learnedNotes = toArray(res.data.learnedInsights?.learnedNotes);
+        if (learnedNotes.length > 0) {
+          showToast(learnedNotes[0]);
+          return;
+        }
+      }
+      if (customToast) showToast(customToast);
+    } catch (err) {
+      console.warn('Customize sync skipped:', err?.message || err);
+      if (customToast) showToast(customToast);
+    } finally {
+      setIsRecalculating(false);
+    }
   };
 
-  const handleSaveTitle = () => {
+  // ==========================================================================
+  // LIFECYCLE & CUSTOMIZATION HANDLERS
+  // ==========================================================================
+  const handleSaveTitle = async () => {
     const trimmed = titleDraft.trim();
     if (trimmed) {
-      updateTripSafely(prev => ({ ...prev, tripTitle: trimmed }));
-      showToast('Trip title updated');
+      setTrip(prev => prev ? { ...prev, tripTitle: trimmed } : prev);
+      const numericId = Number(trip?.id);
+      if (Number.isFinite(numericId)) {
+        tripAPI.renameTrip(numericId, trimmed).catch(() => {});
+      }
+      showToast('Trip renamed & saved');
     }
     setIsEditingTitle(false);
   };
 
+  const handleStartTrip = async () => {
+    if (!trip) return;
+    let activeTrip = trip;
+    let numericId = Number(activeTrip.id);
+
+    if (!Number.isFinite(numericId)) {
+      try {
+        const saveRes = await tripAPI.saveTrip(serializeUiTripForBackend(activeTrip));
+        if (saveRes?.data?.data) {
+          activeTrip = normalizeServerTripToUi(saveRes.data.data, activeTrip);
+          numericId = Number(activeTrip.id);
+        }
+      } catch {
+        // Proceed in local GPS mode
+      }
+    }
+
+    if (Number.isFinite(numericId)) {
+      try {
+        const res = await tripAPI.startTrip(numericId);
+        if (res?.data?.data) {
+          activeTrip = normalizeServerTripToUi(res.data.data, activeTrip);
+        }
+      } catch {
+        // Fallback to local status update
+      }
+    }
+
+    setTrip(recalculateTripTotals({
+      ...activeTrip,
+      status: 'ACTIVE',
+      currentStopIndex: 0,
+      startedAt: new Date().toISOString()
+    }, false));
+    showToast('Live GPS Trip Mode activated!');
+  };
+
+  const handleCompleteTrip = async () => {
+    if (!trip) return;
+    const numericId = Number(trip.id);
+    if (Number.isFinite(numericId)) {
+      tripAPI.completeTrip(numericId).catch(() => {});
+    }
+    setTrip(prev => prev ? { ...prev, status: 'COMPLETED', completedAt: new Date().toISOString() } : prev);
+    setGpsStatus('idle');
+    showToast('Trip completed & archived to Past Trips!');
+  };
+
   const handleReorderDayStops = (dayNumber, newStops) => {
-    updateTripSafely(prev => ({
-      ...prev,
-      days: prev.days.map(d =>
+    const nextTrip = {
+      ...trip,
+      days: trip.days.map(d =>
         d.dayNumber === dayNumber ? { ...d, stops: newStops } : d
       )
-    }));
+    };
+    setTrip(recalculateTripTotals(nextTrip, false));
   };
 
   const handleMoveStop = (dayNumber, index, direction) => {
-    updateTripSafely(prev => ({
-      ...prev,
-      days: prev.days.map(d => {
+    const nextTrip = {
+      ...trip,
+      days: trip.days.map(d => {
         if (d.dayNumber !== dayNumber) return d;
         const targetIdx = index + direction;
         if (targetIdx < 0 || targetIdx >= d.stops.length) return d;
@@ -201,37 +469,33 @@ export default function TripDashboard() {
         copy.splice(targetIdx, 0, moved);
         return { ...d, stops: copy };
       })
-    }));
+    };
+    setTrip(recalculateTripTotals(nextTrip, false));
   };
 
   const handleDeleteStop = (dayNumber, stopUid) => {
     const targetDay = (trip?.days || []).find(d => d.dayNumber === dayNumber);
     const removedStop = (targetDay?.stops || []).find(s => s.uid === stopUid);
 
-    updateTripSafely(prev => ({
-      ...prev,
-      days: prev.days.map(d =>
+    const nextTrip = {
+      ...trip,
+      days: trip.days.map(d =>
         d.dayNumber === dayNumber
           ? { ...d, stops: d.stops.filter(s => s.uid !== stopUid) }
           : d
       )
-    }));
+    };
 
-    if (removedStop) {
-      tripAPI.sendFeedback({
-        tripId: trip?.id,
-        destinationCity: trip?.destination,
-        itemType: removedStop.type === 'hotel' ? 'HOTEL' : 'PLACE',
-        referenceId: removedStop.reference_id || removedStop.id,
-        actionType: 'DELETED',
-        rewardSignal: -1.0
-      }).catch(() => {});
-    }
-    showToast('Stop removed from itinerary');
+    const events = removedStop ? [{
+      eventType: 'PLACE_REMOVE',
+      previousItem: removedStop
+    }] : [];
+
+    syncCustomizeAndRecalculate(nextTrip, events, 'Stop removed & Dijkstra route recalculated');
   };
 
   const handleSaveNote = (dayNumber, stopUid) => {
-    updateTripSafely(prev => ({
+    setTrip(prev => recalculateTripTotals({
       ...prev,
       days: prev.days.map(d =>
         d.dayNumber === dayNumber
@@ -243,7 +507,7 @@ export default function TripDashboard() {
             }
           : d
       )
-    }));
+    }, false));
     setEditingNoteUid(null);
     showToast('Personal note saved');
   };
@@ -251,46 +515,61 @@ export default function TripDashboard() {
   const handleApplySwap = (replacement) => {
     if (!swapTarget) return;
     const { dayNumber, stop } = swapTarget;
+    const newStop = {
+      ...replacement,
+      uid: `${replacement.id}_swap_${Date.now()}`,
+      dayNumber,
+      cost: replacement.type === 'hotel' ? (replacement.pricePerNight ?? replacement.cost) : replacement.cost,
+      pricePerNight: replacement.type === 'hotel' ? (replacement.pricePerNight ?? replacement.cost) : undefined,
+      userNote: stop.userNote || ''
+    };
 
-    updateTripSafely(prev => ({
-      ...prev,
-      days: prev.days.map(d => {
+    const nextTrip = {
+      ...trip,
+      days: trip.days.map(d => {
         if (d.dayNumber !== dayNumber) return d;
         return {
           ...d,
-          stops: d.stops.map(s =>
-            s.uid === stop.uid
-              ? {
-                  ...replacement,
-                  uid: `${replacement.id}_swap_${Date.now()}`,
-                  dayNumber,
-                  cost: replacement.type === 'hotel' ? replacement.pricePerNight : replacement.cost,
-                  userNote: s.userNote || ''
-                }
-              : s
-          )
+          stops: d.stops.map(s => (s.uid === stop.uid ? newStop : s))
         };
       })
-    }));
+    };
 
+    const eventType = stop.type === 'hotel' ? 'HOTEL_SWAP' : 'PLACE_SWAP';
     setSwapTarget(null);
-    tripAPI.sendFeedback({
-      tripId: trip?.id,
-      destinationCity: trip?.destination,
-      itemType: stop.type === 'hotel' ? 'HOTEL' : 'PLACE',
-      referenceId: stop.reference_id || stop.id,
-      actionType: 'SWAPPED_OUT',
-      rewardSignal: -1.0
-    }).catch(() => {});
-    tripAPI.sendFeedback({
-      tripId: trip?.id,
-      destinationCity: trip?.destination,
-      itemType: replacement.type === 'hotel' ? 'HOTEL' : 'PLACE',
-      referenceId: replacement.reference_id || replacement.id,
-      actionType: 'SWAPPED_IN',
-      rewardSignal: 1.0
-    }).catch(() => {});
-    showToast(`Swapped to ${replacement.name}`);
+    syncCustomizeAndRecalculate(
+      nextTrip,
+      [{ eventType, previousItem: stop, newItem: newStop }],
+      `Swapped to ${replacement.name} & updated Dijkstra route`
+    );
+  };
+
+  const handleAddStopToDay = (newPlace) => {
+    if (!addStopDay) return;
+    const addedStop = {
+      ...newPlace,
+      type: 'place',
+      uid: `${newPlace.id}_add_${Date.now()}`,
+      dayNumber: addStopDay,
+      cost: Number(newPlace.cost ?? 0),
+      userNote: ''
+    };
+
+    const nextTrip = {
+      ...trip,
+      days: trip.days.map(d =>
+        d.dayNumber === addStopDay
+          ? { ...d, stops: [addedStop, ...(d.stops || [])] }
+          : d
+      )
+    };
+
+    setAddStopDay(null);
+    syncCustomizeAndRecalculate(
+      nextTrip,
+      [{ eventType: 'PLACE_ADD', newItem: addedStop }],
+      `Added ${newPlace.name} & recalculated shortest path`
+    );
   };
 
   // Extend Trip via live Spring Boot -> FastAPI ML /extend endpoint with dummy fallback
@@ -320,6 +599,7 @@ export default function TripDashboard() {
         hasVehicle: extendPrefs.hasVehicle,
         partners: trip?.partners || extendPrefs.partners,
         vibes: extendPrefs.vibes,
+        accommodationDescription: extendPrefs.accommodationDescription || extendPrefs.description,
         description: extendPrefs.description,
         excludePlaceIds
       });
@@ -333,18 +613,19 @@ export default function TripDashboard() {
           stops: (d.items || []).map((item, idx) => normalizeServerStop(item, Number(d.day), idx))
         }));
 
-        updateTripSafely(prev => ({
-          ...prev,
-          budget: Number(prev.budget || 0) + Number(extendPrefs.budget || 0),
-          weatherSummary: res.data.weatherSummary || prev.weatherSummary,
-          days: [...(prev.days || []), ...mappedDays],
-          vibes: Array.from(new Set([...(prev.vibes || []), ...(extendPrefs.vibes || [])]))
-        }));
+        const extendedTrip = recalculateTripTotals({
+          ...trip,
+          budget: Number(trip.budget || 0) + Number(extendPrefs.budget || 0),
+          weatherSummary: res.data.weatherSummary || trip.weatherSummary,
+          days: [...(trip.days || []), ...mappedDays],
+          vibes: Array.from(new Set([...(trip.vibes || []), ...(extendPrefs.vibes || [])]))
+        }, true);
 
+        setTrip(extendedTrip);
         setIsExtending(false);
         setIsExtendOpen(false);
         setActiveDayFilter('all');
-        showToast(`Added ${mappedDays.length} weather-aware day(s) to ${trip.destination}!`);
+        showToast(`Added ${mappedDays.length} Dijkstra-routed day(s) to ${trip.destination}!`);
         return;
       }
     } catch (err) {
@@ -353,12 +634,12 @@ export default function TripDashboard() {
     }
 
     const { addedDays, addedBudget, extensionSummary } = generateExtensionDays(trip, extendPrefs);
-    updateTripSafely(prev => ({
+    setTrip(prev => recalculateTripTotals({
       ...prev,
       budget: Number(prev.budget || 0) + Number(addedBudget || 0),
       days: [...(prev.days || []), ...addedDays],
       vibes: Array.from(new Set([...(prev.vibes || []), ...(extendPrefs.vibes || [])]))
-    }));
+    }, true));
 
     setIsExtending(false);
     setIsExtendOpen(false);
@@ -370,7 +651,11 @@ export default function TripDashboard() {
     try {
       const res = await tripAPI.saveTrip(serializeUiTripForBackend(trip));
       if (res?.data?.tripId) {
-        setTrip(prev => ({ ...prev, id: res.data.tripId, shareUuid: res.data.shareUuid }));
+        setTrip(prev => ({
+          ...prev,
+          id: res.data.tripId,
+          shareUuid: res.data.shareUuid
+        }));
         showToast('Trip synced to your Aurelia cloud account!');
       }
     } catch {
@@ -379,7 +664,7 @@ export default function TripDashboard() {
   };
 
   // ==========================================================================
-  // EMPTY STATE (No Confirmed Trip Yet)
+  // EMPTY STATE
   // ==========================================================================
   if (!trip) {
     return (
@@ -389,29 +674,36 @@ export default function TripDashboard() {
           animate={{ opacity: 1, y: 0 }}
           className="max-w-md w-full bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-2xl text-center space-y-5"
         >
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/25">
-            <Compass size={30} />
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <Compass size={30} strokeWidth={1.75} />
           </div>
           <div className="space-y-2">
-            <h1 className="text-2xl font-black text-slate-900 dark:text-white">
+            <h1 className="font-serif text-2xl font-semibold text-slate-900 dark:text-white">
               No Active Trip Selected
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              Launch the AI Surprise Trip Planner to discover your ideal Sri Lankan getaway, then confirm it to customize stops and extend your days here.
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Open the Smart Trip Planner to assemble a curated Sri Lankan itinerary, then confirm it to customize stops, track GPS live, and manage stays here.
             </p>
           </div>
           <button
             type="button"
             onClick={() => navigate('/travel-plan')}
-            className="w-full py-3 px-5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black shadow-lg shadow-blue-500/25 flex items-center justify-center gap-2 transition cursor-pointer"
+            className="w-full py-3 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
           >
-            <Sparkles size={15} />
-            <span>Open Surprise Trip Planner</span>
+            <Compass size={15} strokeWidth={1.75} />
+            <span>Open Smart Trip Planner</span>
           </button>
         </motion.div>
       </div>
     );
   }
+
+  const isTripActive = String(trip.status || '').toUpperCase() === 'ACTIVE';
+  const isTripCompleted = String(trip.status || '').toUpperCase() === 'COMPLETED';
+  const currentStopIdx = Number(gpsTelemetry?.currentStopIndex ?? trip.currentStopIndex ?? 0);
+  const activeGpsStop = gpsTelemetry?.activeStop || flatStops[currentStopIdx] || null;
+  const nextGpsStop = gpsTelemetry?.nextStop || flatStops[currentStopIdx + 1] || null;
+  const progressPct = gpsTelemetry?.progressPercent ?? (flatStops.length > 0 ? Math.round(((currentStopIdx + 1) * 100) / flatStops.length) : 0);
 
   const visibleDays =
     activeDayFilter === 'all'
@@ -420,7 +712,7 @@ export default function TripDashboard() {
 
   return (
     <div className="relative w-full h-full flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
-      
+
       {/* Toast Notification */}
       <AnimatePresence>
         {toastMsg && (
@@ -437,7 +729,7 @@ export default function TripDashboard() {
       </AnimatePresence>
 
       {/* ==================================================================== */}
-      {/* TOP BAR: NAVIGATION, TITLE RENAME & EXTEND TRIP CTA                  */}
+      {/* TOP BAR: NAVIGATION, INLINE RENAME, START/COMPLETE TRIP & EXTEND     */}
       {/* ==================================================================== */}
       <div className="px-4 md:px-6 py-3 bg-white/95 dark:bg-slate-900/95 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 z-30 backdrop-blur-md">
         <div className="flex items-center gap-3 min-w-0">
@@ -477,21 +769,33 @@ export default function TripDashboard() {
                 </button>
               </div>
             ) : (
-              <div className="flex items-center gap-2">
-                <h1 className="text-base md:text-lg font-black text-slate-900 dark:text-white truncate">
-                  {trip.tripTitle}
-                </h1>
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
                   onClick={() => {
-                    setTitleDraft(trip.tripTitle);
+                    setTitleDraft(trip.tripTitle || '');
                     setIsEditingTitle(true);
                   }}
-                  className="p-1 rounded-lg text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 transition cursor-pointer"
-                  title="Rename Trip"
+                  className="text-left group inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Click to rename trip"
                 >
-                  <Edit3 size={13} />
+                  <h1 className="text-base md:text-lg font-black text-slate-900 dark:text-white truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
+                    {trip.tripTitle}
+                  </h1>
+                  <Edit3 size={13} className="text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 flex-shrink-0" />
                 </button>
+
+                {isTripActive && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold uppercase tracking-wide">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
+                    Live Active
+                  </span>
+                )}
+                {isTripCompleted && (
+                  <span className="px-2 py-0.5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-extrabold uppercase">
+                    Completed
+                  </span>
+                )}
               </div>
             )}
 
@@ -506,28 +810,21 @@ export default function TripDashboard() {
                 {trip.days?.length || trip.daysCount} Days
               </span>
               <span>•</span>
-              <span className="inline-flex items-center gap-1">
-                <Users size={11} />
-                {trip.partners}
+              <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-semibold tabular-nums">
+                <Route size={11} strokeWidth={1.75} />
+                {trip.totalRouteDistanceKm || 0} km ({trip.totalDriveMinutes || 0}m)
               </span>
               <span>•</span>
               <span className="inline-flex items-center gap-1">
-                {trip.hasVehicle ? <Car size={11} /> : <Bus size={11} />}
+                {trip.hasVehicle ? <Car size={11} strokeWidth={1.75} /> : <Bus size={11} strokeWidth={1.75} />}
                 {trip.hasVehicle ? 'Own Vehicle' : 'Local Transport'}
               </span>
-              {trip.startLocation && (
-                <>
-                  <span>•</span>
-                  <span className="text-slate-600 dark:text-slate-300">
-                    {trip.startLocation} → {trip.isRoundTrip ? `${trip.endLocation || trip.startLocation} (Round Trip)` : (trip.endLocation || trip.startLocation)}
-                  </span>
-                </>
-              )}
               {trip.weatherSummary && (
                 <>
                   <span>•</span>
-                  <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200/70 dark:border-sky-800/60">
-                    🌦 {trip.weatherSummary.condition} ({trip.weatherSummary.tempMaxC}°C)
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60 tabular-nums">
+                    <CloudSun size={11} strokeWidth={1.75} />
+                    {trip.weatherSummary.condition} ({trip.weatherSummary.tempMaxC}°C)
                   </span>
                 </>
               )}
@@ -536,7 +833,27 @@ export default function TripDashboard() {
         </div>
 
         {/* Right Header Actions */}
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-wrap flex-shrink-0">
+          {!isTripActive ? (
+            <button
+              type="button"
+              onClick={handleStartTrip}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Play size={13} fill="currentColor" />
+              <span>Start Trip (Live GPS)</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCompleteTrip}
+              className="px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:opacity-90 text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Flag size={13} />
+              <span>Complete Trip</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleSaveCloudTrip}
@@ -547,10 +864,10 @@ export default function TripDashboard() {
           <button
             type="button"
             onClick={() => setIsExtendOpen(true)}
-            className="px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-black shadow-md shadow-indigo-500/25 flex items-center gap-1.5 transition cursor-pointer active:scale-[0.98]"
+            className="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Plus size={14} />
-            <span>✨ Extend Trip</span>
+            <Plus size={14} strokeWidth={1.75} />
+            <span>Extend Trip</span>
           </button>
         </div>
       </div>
@@ -585,20 +902,104 @@ export default function TripDashboard() {
       {/* SPLIT SCREEN: 55% LEFT CUSTOMIZATION WORKSPACE + 45% RIGHT MAP       */}
       {/* ==================================================================== */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden relative">
-        
+
         {/* LEFT MANAGEMENT AREA */}
         <div
           className={`w-full lg:w-[55%] h-full overflow-y-auto floating-glass-scroll p-4 md:p-6 space-y-5 border-r border-slate-200/70 dark:border-slate-800 ${
             mobileTab === 'itinerary' ? 'block' : 'hidden lg:block'
           }`}
         >
+
+          {/* LIVE GPS TRIP TRACKER CARD (Visible when ACTIVE) */}
+          {isTripActive && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="p-4 rounded-2xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/70 shadow-sm space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+                    <Radio size={16} strokeWidth={1.75} className={gpsStatus === 'watching' ? 'animate-pulse' : ''} />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300 block">
+                      Live Trip in Progress · {gpsStatus === 'simulated' ? 'Demo GPS Mode' : gpsStatus === 'denied' ? 'Location Permission Denied' : 'GPS Active'}
+                    </span>
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      {activeGpsStop ? `Current Stop: ${activeGpsStop.name}` : 'Tracking route progress...'}
+                    </h3>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded-full bg-white dark:bg-slate-800 border border-blue-200 dark:border-blue-700 text-xs font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
+                  {progressPct}% Complete
+                </span>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-white dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-500"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700 dark:text-slate-300">
+                <span>
+                  {nextGpsStop
+                    ? `Next Stop: ${nextGpsStop.name}${gpsTelemetry?.distanceToNextKm ? ` (${gpsTelemetry.distanceToNextKm} km away)` : ''}`
+                    : 'Final stop on your itinerary.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowDemoGps(prev => !prev)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-blue-200 dark:border-slate-700 text-[11px] font-semibold text-blue-700 dark:text-blue-300 cursor-pointer"
+                >
+                  <Navigation size={11} strokeWidth={1.75} />
+                  <span>Simulate GPS Stop</span>
+                  {showDemoGps ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                </button>
+              </div>
+
+              {showDemoGps && (
+                <div className="pt-2 border-t border-blue-200/70 dark:border-blue-800/50 space-y-2">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Select any stop below to jump simulated GPS coordinates nearby:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {flatStops.map((st, idx) => (
+                      <button
+                        key={st.flatKey}
+                        type="button"
+                        onClick={() => syncLiveCoordinates(st.lat, st.lng, true)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                          idx === currentStopIdx
+                            ? 'bg-blue-600 text-white border-blue-600'
+                            : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-blue-400'
+                        }`}
+                      >
+                        #{idx + 1} {st.name}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          )}
+
           {/* Live Budget Health Card */}
           <div className="p-4 rounded-2xl bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
-                  Live Budget Health
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
+                    Live Budget &amp; Dijkstra Telemetry
+                  </span>
+                  {isRecalculating && (
+                    <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 animate-pulse">
+                      Recalculating route...
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-baseline gap-2 mt-0.5">
                   <span className="text-2xl font-black text-slate-900 dark:text-white">
                     ${budgetStats.total}
@@ -624,17 +1025,8 @@ export default function TripDashboard() {
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300 pt-1">
               <span>Stays: <strong>${trip.lodgingTotal || 0}</strong></span>
               <span>Activities: <strong>${trip.activitiesTotal || 0}</strong></span>
-              <span>Transport Est.: <strong>${trip.transportEstimate || 0}</strong></span>
-              <div className="flex flex-wrap gap-1">
-                {(trip.vibes || []).map(v => (
-                  <span
-                    key={v}
-                    className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 text-[10px] font-bold"
-                  >
-                    {v}
-                  </span>
-                ))}
-              </div>
+              <span>Transport: <strong>${trip.transportEstimate || 0}</strong></span>
+              <span>Shortest Route: <strong>{trip.totalRouteDistanceKm || 0} km</strong></span>
             </div>
           </div>
 
@@ -667,7 +1059,7 @@ export default function TripDashboard() {
             ))}
           </div>
 
-          {/* Day Sections + Drag-and-Drop Stop Cards */}
+          {/* Day Sections + Dijkstra Leg Connectors + Drag-and-Drop Stop Cards */}
           <div className="space-y-6 pb-8">
             {visibleDays.map(day => (
               <div
@@ -678,9 +1070,10 @@ export default function TripDashboard() {
                   <div>
                     <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400">
                       Day {day.dayNumber} Schedule
+                      {day.dayRouteDistanceKm ? ` · ${day.dayRouteDistanceKm} km (${day.dayDriveMinutes || 0} min drive)` : ''}
                     </span>
                     <h2 className="text-sm font-black text-slate-900 dark:text-white">
-                      {day.title}
+                      {day.title || day.theme}
                     </h2>
                   </div>
                   <span className="text-[11px] font-bold text-slate-400">
@@ -690,7 +1083,7 @@ export default function TripDashboard() {
 
                 {(!day.stops || day.stops.length === 0) ? (
                   <p className="text-xs text-slate-400 italic py-4 text-center">
-                    All stops removed from Day {day.dayNumber}. Click &ldquo;Extend Trip&rdquo; to add more stops.
+                    All stops removed from Day {day.dayNumber}. Add a stop below to recalculate your route.
                   </p>
                 ) : (
                   <Reorder.Group
@@ -704,189 +1097,237 @@ export default function TripDashboard() {
                       const key = stop.uid || `${stop.id}-${day.dayNumber}-${idx}`;
                       const seqNum = placeNumberByUid[key];
                       const isEditingThisNote = editingNoteUid === stop.uid;
+                      const flatMatch = flatStops.find(fs => fs.flatKey === key);
+                      const globalIdx = flatMatch ? flatMatch.globalIndex : -1;
+                      const isHere = isTripActive && globalIdx === currentStopIdx;
+                      const isDone = isTripActive && globalIdx >= 0 && globalIdx < currentStopIdx;
 
                       return (
-                        <Reorder.Item
-                          key={key}
-                          value={stop}
-                          className="group rounded-xl bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 p-3 shadow-2xs hover:shadow-md transition"
-                        >
-                          <div className="flex items-start gap-3">
-                            {/* Drag Handle + Sequence Badge */}
-                            <div className="flex flex-col items-center gap-1.5 pt-0.5 flex-shrink-0">
-                              <GripVertical size={14} className="text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing" />
-                              <span
-                                className={`w-7 h-7 rounded-full text-white text-xs font-black flex items-center justify-center shadow-xs ${
-                                  isHotel
-                                    ? 'bg-gradient-to-br from-indigo-500 to-violet-600'
-                                    : 'bg-gradient-to-br from-orange-500 to-rose-500'
-                                }`}
-                              >
-                                {isHotel ? <BedDouble size={13} /> : seqNum}
+                        <React.Fragment key={key}>
+                          {/* Dijkstra Leg Distance & Drive Time Connector */}
+                          {stop.distanceFromPrevKm !== null && stop.distanceFromPrevKm !== undefined && (
+                            <div className="flex items-center gap-2 px-3 py-1 text-[11px] text-slate-500 dark:text-slate-400">
+                              <div className="w-0.5 h-3 bg-blue-200 dark:bg-blue-800 ml-3" />
+                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200/60 dark:border-blue-800/50 text-blue-700 dark:text-blue-300 font-semibold tabular-nums">
+                                <Route size={11} strokeWidth={1.75} />
+                                {stop.distanceFromPrevKm} km · {stop.estimatedDriveMinutes || 0} min drive
                               </span>
                             </div>
+                          )}
 
-                            {/* Thumbnail */}
-                            {stop.image && (
-                              <img
-                                src={stop.image}
-                                alt={stop.name}
-                                onClick={() => setFocusedStop(stop)}
-                                className="w-16 h-16 rounded-xl object-cover flex-shrink-0 cursor-pointer border border-slate-200/60 dark:border-slate-700"
-                              />
-                            )}
-
-                            {/* Details */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-start justify-between gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setFocusedStop({ ...stop, dayNumber: day.dayNumber });
-                                    if (window.innerWidth < 1024) setMobileTab('map');
-                                  }}
-                                  className="text-left cursor-pointer group-hover:text-blue-600 dark:group-hover:text-blue-400 transition"
-                                >
-                                  <h3 className="text-xs md:text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                                    {stop.name}
-                                  </h3>
-                                </button>
-
-                                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 flex-shrink-0">
-                                  {isHotel
-                                    ? `$${stop.pricePerNight ?? stop.cost}/nt`
-                                    : Number(stop.cost) > 0
-                                      ? `$${stop.cost}`
-                                      : 'Free'}
-                                </span>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                          <Reorder.Item
+                            value={stop}
+                            className={`group rounded-xl bg-white dark:bg-slate-800/90 border p-3 shadow-2xs hover:shadow-md transition ${
+                              isHere
+                                ? 'border-blue-600 ring-2 ring-blue-500/25'
+                                : isDone
+                                  ? 'border-blue-200 dark:border-blue-900/60 opacity-85'
+                                  : 'border-slate-200/80 dark:border-slate-700/80'
+                            }`}
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className="flex flex-col items-center gap-1.5 pt-0.5 flex-shrink-0">
+                                <GripVertical size={14} className="text-slate-300 dark:text-slate-600 cursor-grab active:cursor-grabbing" />
                                 <span
-                                  className={`px-2 py-0.5 rounded-md font-bold text-[10px] ${
+                                  className={`w-7 h-7 rounded-full text-white text-xs font-bold flex items-center justify-center shadow-xs ${
                                     isHotel
-                                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300'
-                                      : 'bg-orange-50 dark:bg-orange-950/60 text-orange-600 dark:text-orange-300'
+                                      ? 'bg-blue-600'
+                                      : 'bg-slate-900 dark:bg-slate-700'
                                   }`}
                                 >
-                                  {isHotel ? 'Accommodation' : stop.category}
+                                  {isHotel ? <BedDouble size={13} strokeWidth={1.75} /> : seqNum}
                                 </span>
-                                {stop.duration && !isHotel && (
-                                  <span className="inline-flex items-center gap-1">
-                                    <Clock size={11} />
-                                    {stop.duration}
-                                  </span>
-                                )}
-                                {stop.rating && (
-                                  <span className="inline-flex items-center gap-0.5 text-amber-500 font-bold">
-                                    <Star size={11} fill="currentColor" />
-                                    {stop.rating}
-                                  </span>
-                                )}
                               </div>
 
-                              {/* Personal Note Inline Editor */}
-                              {isEditingThisNote ? (
-                                <div className="mt-2 flex items-center gap-1.5">
-                                  <input
-                                    type="text"
-                                    value={noteDraft}
-                                    onChange={(e) => setNoteDraft(e.target.value)}
-                                    onKeyDown={(e) => e.key === 'Enter' && handleSaveNote(day.dayNumber, stop.uid)}
-                                    placeholder="Add a personal reminder..."
-                                    className="flex-1 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white outline-none"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSaveNote(day.dayNumber, stop.uid)}
-                                    className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold cursor-pointer"
-                                  >
-                                    Save
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingNoteUid(null)}
-                                    className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer"
-                                  >
-                                    Cancel
-                                  </button>
-                                </div>
-                              ) : (
-                                stop.userNote && (
-                                  <p className="mt-1.5 text-[11px] italic text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 px-2.5 py-1 rounded-lg">
-                                    {stop.userNote}
-                                  </p>
-                                )
+                              {stop.image && (
+                                <img
+                                  src={stop.image}
+                                  alt={stop.name}
+                                  onClick={() => setFocusedStop(stop)}
+                                  className="w-16 h-16 rounded-xl object-cover flex-shrink-0 cursor-pointer border border-slate-200/60 dark:border-slate-700"
+                                />
                               )}
 
-                              {/* Stop Action Row */}
-                              <div className="flex flex-wrap items-center gap-1.5 mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700/60">
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveStop(day.dayNumber, idx, -1)}
-                                  disabled={idx === 0}
-                                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-35 cursor-pointer"
-                                  title="Move Earlier"
-                                >
-                                  <ArrowUp size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleMoveStop(day.dayNumber, idx, 1)}
-                                  disabled={idx === day.stops.length - 1}
-                                  className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-35 cursor-pointer"
-                                  title="Move Later"
-                                >
-                                  <ArrowDown size={12} />
-                                </button>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    {isHere && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 mb-1 rounded-md bg-blue-600 text-white text-[10px] font-bold uppercase">
+                                        <MapPin size={10} strokeWidth={2} />
+                                        Current Stop
+                                      </span>
+                                    )}
+                                    {isDone && (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 mb-1 rounded-md bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px] font-semibold uppercase">
+                                        <Check size={10} strokeWidth={2} />
+                                        Visited
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setFocusedStop({ ...stop, dayNumber: day.dayNumber });
+                                        if (window.innerWidth < 1024) setMobileTab('map');
+                                      }}
+                                      className="block text-left cursor-pointer group-hover:text-blue-600 dark:group-hover:text-blue-400 transition"
+                                    >
+                                      <h3 className="text-xs md:text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                                        {stop.name}
+                                      </h3>
+                                    </button>
+                                  </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingNoteUid(stop.uid);
-                                    setNoteDraft(stop.userNote || '');
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
-                                >
-                                  <Edit3 size={11} />
-                                  <span>{stop.userNote ? 'Edit Note' : 'Add Note'}</span>
-                                </button>
+                                  <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 flex-shrink-0">
+                                    {isHotel
+                                      ? `$${stop.pricePerNight ?? stop.cost}/nt`
+                                      : Number(stop.cost) > 0
+                                        ? `$${stop.cost}`
+                                        : 'Free'}
+                                  </span>
+                                </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => setSwapTarget({ dayNumber: day.dayNumber, stop })}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-semibold cursor-pointer"
-                                >
-                                  <RefreshCw size={11} />
-                                  <span>Swap</span>
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md font-semibold text-[10px] ${
+                                      isHotel
+                                        ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {isHotel ? `${stop.tier || 'Stay'}${stop.starRating ? ` · ${stop.starRating}★` : ''}` : stop.category}
+                                  </span>
+                                  {stop.duration && !isHotel && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <Clock size={11} />
+                                      {stop.duration}
+                                    </span>
+                                  )}
+                                  {stop.rating && (
+                                    <span className="inline-flex items-center gap-0.5 text-amber-500 font-bold">
+                                      <Star size={11} fill="currentColor" />
+                                      {stop.rating}
+                                    </span>
+                                  )}
+                                </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => setFocusedStop({ ...stop, dayNumber: day.dayNumber })}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-[11px] font-semibold cursor-pointer"
-                                >
-                                  <MapPin size={11} />
-                                  <span>Locate</span>
-                                </button>
+                                {isHotel && stop.matchReason && (
+                                  <p className="mt-1.5 text-[11px] text-blue-700 dark:text-blue-300 bg-blue-50/70 dark:bg-blue-950/40 px-2.5 py-1 rounded-lg inline-flex items-center gap-1">
+                                    <Compass size={11} strokeWidth={1.75} />
+                                    <span>{stop.matchReason}</span>
+                                  </p>
+                                )}
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteStop(day.dayNumber, stop.uid)}
-                                  className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
-                                  title="Delete Stop"
-                                >
-                                  <Trash2 size={11} />
-                                  <span>Delete</span>
-                                </button>
+                                {isEditingThisNote ? (
+                                  <div className="mt-2 flex items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={noteDraft}
+                                      onChange={(e) => setNoteDraft(e.target.value)}
+                                      onKeyDown={(e) => e.key === 'Enter' && handleSaveNote(day.dayNumber, stop.uid)}
+                                      placeholder="Add a personal reminder..."
+                                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-slate-50 dark:bg-slate-900 text-xs text-slate-900 dark:text-white outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSaveNote(day.dayNumber, stop.uid)}
+                                      className="px-2.5 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold cursor-pointer"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingNoteUid(null)}
+                                      className="px-2 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  stop.userNote && (
+                                    <p className="mt-1.5 text-[11px] italic text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900/60 px-2.5 py-1 rounded-lg">
+                                      {stop.userNote}
+                                    </p>
+                                  )
+                                )}
+
+                                {/* Stop Action Row */}
+                                <div className="flex flex-wrap items-center gap-1.5 mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-700/60">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveStop(day.dayNumber, idx, -1)}
+                                    disabled={idx === 0}
+                                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-35 cursor-pointer"
+                                    title="Move Earlier"
+                                  >
+                                    <ArrowUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveStop(day.dayNumber, idx, 1)}
+                                    disabled={idx === day.stops.length - 1}
+                                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300 hover:bg-slate-200 disabled:opacity-35 cursor-pointer"
+                                    title="Move Later"
+                                  >
+                                    <ArrowDown size={12} />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingNoteUid(stop.uid);
+                                      setNoteDraft(stop.userNote || '');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700/70 text-slate-700 dark:text-slate-200 hover:bg-slate-200 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <Edit3 size={11} />
+                                    <span>{stop.userNote ? 'Edit Note' : 'Add Note'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setSwapTarget({ dayNumber: day.dayNumber, stop })}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <RefreshCw size={11} />
+                                    <span>{isHotel ? 'Swap Hotel' : 'Swap Stop'}</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => setFocusedStop({ ...stop, dayNumber: day.dayNumber })}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-semibold cursor-pointer"
+                                  >
+                                    <MapPin size={11} />
+                                    <span>Locate</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteStop(day.dayNumber, stop.uid)}
+                                    className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 hover:bg-rose-100 text-[11px] font-semibold cursor-pointer"
+                                    title="Delete Stop"
+                                  >
+                                    <Trash2 size={11} />
+                                    <span>Delete</span>
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </Reorder.Item>
+                          </Reorder.Item>
+                        </React.Fragment>
                       );
                     })}
                   </Reorder.Group>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => setAddStopDay(day.dayNumber)}
+                  className="w-full py-2 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-400 flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Plus size={14} />
+                  <span>Add Stop to Day {day.dayNumber} (Auto-recalculates shortest path)</span>
+                </button>
               </div>
             ))}
           </div>
@@ -905,9 +1346,7 @@ export default function TripDashboard() {
           />
         </div>
 
-        {/* ================================================================== */}
-        {/* EXTEND TRIP OVERLAY DRAWER (Reusing TripPlannerPanel mode="extend")*/}
-        {/* ================================================================== */}
+        {/* EXTEND TRIP OVERLAY DRAWER */}
         <AnimatePresence>
           {isExtendOpen && (
             <>
@@ -926,7 +1365,8 @@ export default function TripDashboard() {
                   initialPreferences={{
                     partners: trip.partners,
                     hasVehicle: trip.hasVehicle,
-                    vibes: trip.vibes
+                    vibes: trip.vibes,
+                    accommodationDescription: trip.accommodationDescription
                   }}
                   onGenerate={handleExtendTrip}
                   onClose={() => !isExtending && setIsExtendOpen(false)}
@@ -939,10 +1379,10 @@ export default function TripDashboard() {
       </div>
 
       {/* ==================================================================== */}
-      {/* SWAP STOP ALTERNATIVES MODAL                                         */}
+      {/* SWAP HOTEL / PLACE & ADD STOP MODAL                                  */}
       {/* ==================================================================== */}
       <AnimatePresence>
-        {swapTarget && (
+        {(swapTarget || addStopDay !== null) && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -953,73 +1393,111 @@ export default function TripDashboard() {
               initial={{ scale: 0.94, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.94, opacity: 0 }}
-              className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+              className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
             >
               <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                    Swap {swapTarget.stop.type === 'hotel' ? 'Accommodation' : 'Visiting Place'}
+                    {addStopDay !== null
+                      ? `Add Stop to Day ${addStopDay}`
+                      : `Swap ${swapTarget?.stop.type === 'hotel' ? 'Accommodation (Learns Your Tier Preference)' : 'Visiting Place (Learns Your Vibe)'}`}
                   </span>
                   <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    Replacing: {swapTarget.stop.name}
+                    {addStopDay !== null ? `Nearby attractions in ${trip.destination}` : `Replacing: ${swapTarget?.stop.name}`}
                   </h3>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSwapTarget(null)}
+                  onClick={() => { setSwapTarget(null); setAddStopDay(null); }}
                   className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 cursor-pointer"
                 >
                   <X size={15} />
                 </button>
               </div>
 
-              <div className="p-4 space-y-2.5 max-h-[60vh] overflow-y-auto">
-                {swapOptions.map(alt => (
-                  <button
-                    key={alt.id}
-                    type="button"
-                    onClick={() => handleApplySwap(alt)}
-                    className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 bg-slate-50/70 dark:bg-slate-800/70 flex items-center gap-3 text-left transition cursor-pointer"
-                  >
-                    {alt.image && (
-                      <img
-                        src={alt.image}
-                        alt={alt.name}
-                        className="w-14 h-14 rounded-lg object-cover flex-shrink-0"
-                      />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        {alt.name}
-                      </h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {alt.type === 'hotel' ? alt.address : alt.category}
-                      </p>
-                      <div className="flex items-center gap-3 mt-1 text-[11px] font-bold">
-                        <span className="text-emerald-600 dark:text-emerald-400">
-                          {alt.type === 'hotel'
-                            ? `$${alt.pricePerNight}/night`
-                            : alt.cost > 0
-                              ? `$${alt.cost}`
-                              : 'Free Entry'}
-                        </span>
-                        <span className="text-amber-500 inline-flex items-center gap-0.5">
-                          <Star size={11} fill="currentColor" />
-                          {alt.rating}
-                        </span>
+              <div className="p-4 space-y-2.5 max-h-[65vh] overflow-y-auto">
+                {loadingAlternatives ? (
+                  <div className="grid grid-cols-1 gap-3">
+                    <SkeletonCard />
+                    <SkeletonCard />
+                  </div>
+                ) : swapOptions.map(alt => {
+                  const isHotel = alt.type === 'hotel' || swapTarget?.stop.type === 'hotel';
+                  const altCost = Number(isHotel ? (alt.pricePerNight ?? alt.cost ?? 0) : (alt.cost ?? 0));
+                  const oldCost = Number(swapTarget?.stop?.pricePerNight ?? swapTarget?.stop?.cost ?? 0);
+                  const delta = swapTarget ? Math.round(altCost - oldCost) : null;
+
+                  return (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() => (addStopDay !== null ? handleAddStopToDay(alt) : handleApplySwap(alt))}
+                      className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-blue-500 bg-slate-50/70 dark:bg-slate-800/70 flex items-start gap-3 text-left transition cursor-pointer"
+                    >
+                      {alt.image && (
+                        <img
+                          src={alt.image}
+                          alt={alt.name}
+                          className="w-16 h-16 rounded-lg object-cover flex-shrink-0"
+                        />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-start justify-between gap-2">
+                          <h4 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                            {alt.name}
+                          </h4>
+                          {delta !== null && delta !== 0 && (
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full flex-shrink-0 ${
+                              delta > 0
+                                ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
+                                : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                            }`}>
+                              {delta > 0 ? `+$${delta}` : `-$${Math.abs(delta)}`}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {isHotel ? (alt.address || trip.destination) : alt.category}
+                        </p>
+                        {isHotel && Array.isArray(alt.amenities) && alt.amenities.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {alt.amenities.slice(0, 3).map(am => (
+                              <span key={am} className="text-[10px] px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">
+                                {am}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-3 mt-1.5 text-[11px] font-bold">
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            {isHotel
+                              ? `$${altCost}/night`
+                              : altCost > 0
+                                ? `$${altCost}`
+                                : 'Free Entry'}
+                          </span>
+                          {isHotel && (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[10px]">
+                              {alt.tier || (altCost >= 180 ? 'Luxury' : altCost >= 115 ? 'Mid-Range' : 'Budget')}
+                              {alt.starRating ? ` · ${alt.starRating}★` : ''}
+                            </span>
+                          )}
+                          <span className="text-amber-500 inline-flex items-center gap-0.5">
+                            <Star size={11} fill="currentColor" />
+                            {alt.rating}
+                          </span>
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* ==================================================================== */}
-      {/* EXTEND TRIP GENERATION ANIMATION OVERLAY                             */}
-      {/* ==================================================================== */}
+      {/* EXTEND TRIP GENERATION ANIMATION OVERLAY */}
       <AnimatePresence>
         {isExtending && (
           <motion.div
@@ -1035,11 +1513,8 @@ export default function TripDashboard() {
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
               className="w-full max-w-lg backdrop-blur-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-center space-y-6"
             >
-              <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
-                <div className="absolute inset-0 rounded-full bg-indigo-500/20 animate-ping" />
-                <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/30">
-                  <Sparkles size={28} className="animate-spin" style={{ animationDuration: '5s' }} />
-                </div>
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <Compass size={28} strokeWidth={1.75} className="animate-spin" style={{ animationDuration: '6s' }} />
               </div>
 
               <div>
@@ -1047,7 +1522,7 @@ export default function TripDashboard() {
                   Extending Your <span className="text-blue-600 dark:text-blue-400">{trip.destination}</span> Trip
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Appending consecutive days, new attractions, and route pins.
+                  Appending consecutive days, new attractions, and Dijkstra shortest-path stops.
                 </p>
               </div>
 

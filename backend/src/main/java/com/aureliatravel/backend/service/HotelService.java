@@ -90,12 +90,14 @@ public class HotelService {
         map.put("id", r.getId());
         map.put("hotel_id", r.getHotelId());
         map.put("name", r.getName());
+        map.put("title", r.getName());
         map.put("room_type", r.getRoomType());
         map.put("description", r.getDescription());
         map.put("price_per_night", r.getPricePerNight());
         map.put("base_price_per_night", r.getPricePerNight());
         map.put("pricePerNight", r.getPricePerNight());
         map.put("max_guests", r.getMaxGuests());
+        map.put("capacity", r.getMaxGuests());
         map.put("total_quantity", r.getTotalQuantity());
         map.put("bed_type", r.getBedType());
         map.put("size_sqm", r.getSizeSqm());
@@ -125,7 +127,7 @@ public class HotelService {
         Hotel hotel = new Hotel();
         hotel.setManagerId(principal != null ? principal.getId() : null);
         applyHotelFields(hotel, req);
-        hotel.setStatus(principal != null && principal.isAdmin() ? "approved" : "approved");
+        hotel.setStatus(principal != null && principal.isAdmin() ? "approved" : "pending");
         hotel = hotelRepository.save(hotel);
 
         if (req.get("images") instanceof List<?> imgs) {
@@ -158,9 +160,12 @@ public class HotelService {
     }
 
     @Transactional
-    public void deleteHotel(Long id) {
+    public void deleteHotel(Long id, AuthUserPrincipal principal) {
         Hotel hotel = hotelRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        if (principal == null || (!principal.isAdmin() && !Objects.equals(hotel.getManagerId(), principal.getId()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not owner of hotel");
+        }
         hotel.setIsActive(false);
         hotelRepository.save(hotel);
     }
@@ -270,5 +275,9 @@ public class HotelService {
         if (req.get("star_rating") != null) h.setStarRating(Integer.parseInt(String.valueOf(req.get("star_rating"))));
         if (req.get("latitude") != null) h.setLatitude(new BigDecimal(String.valueOf(req.get("latitude"))));
         if (req.get("longitude") != null) h.setLongitude(new BigDecimal(String.valueOf(req.get("longitude"))));
+        Object activeVal = req.containsKey("is_active") ? req.get("is_active") : req.get("isActive");
+        if (activeVal != null) {
+            h.setIsActive(Boolean.parseBoolean(String.valueOf(activeVal)));
+        }
     }
 }

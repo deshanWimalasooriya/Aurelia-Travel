@@ -15,7 +15,7 @@ import org.springframework.web.client.RestClientResponseException;
 import java.util.Map;
 
 /**
- * HTTP RestClient bridge to the Python FastAPI Weather-Aware ML Service.
+ * HTTP RestClient bridge to the Python FastAPI Weather-Aware ML & Dijkstra Routing Service.
  * Validates status/Content-Type and logs diagnostic response previews before fallback triggers.
  */
 @Component
@@ -36,15 +36,19 @@ public class MlServiceClient {
     }
 
     public Map<String, Object> planTrip(Map<String, Object> payload) {
-        return postJson("/ml/plan-trip", payload);
+        return postJson("/api/ml/generate-plan", payload);
     }
 
     public Map<String, Object> extendTrip(Map<String, Object> payload) {
-        return postJson("/ml/extend-trip", payload);
+        return postJson("/api/ml/extend-trip", payload);
+    }
+
+    public Map<String, Object> recalculateTrip(Map<String, Object> payload) {
+        return postJson("/api/ml/recalculate-trip", payload);
     }
 
     public Map<String, Object> health() {
-        return getJson("/ml/health");
+        return getJson("/health");
     }
 
     private Map<String, Object> postJson(String path, Map<String, Object> payload) {

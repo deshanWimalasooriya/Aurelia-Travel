@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { useUser } from '../context/userContext';
-import { CheckCircle, CreditCard, User, Calendar, MapPin, Info, Clock, Check } from 'lucide-react';
+import { CheckCircle, AlertCircle, CreditCard, User, Calendar, MapPin, Info, Clock } from 'lucide-react';
 import './styles/BookingConfirmation.css';
 
 const BookingConfirmation = () => {
@@ -28,6 +28,7 @@ const BookingConfirmation = () => {
     const [draftBookingId, setDraftBookingId] = useState(isResuming ? savedDraft.bookingId : null);
     
     const [isProcessing, setIsProcessing] = useState(false);
+    const [feedback, setFeedback] = useState(null);
     const [paymentMethod, setPaymentMethod] = useState('card');
     const [cardDetails, setCardDetails] = useState({
         cardType: 'Visa',
@@ -85,32 +86,50 @@ const BookingConfirmation = () => {
 
     // STEP 2: Save as Incomplete
     const handleNextStep = async () => {
+        setFeedback(null);
+        const resolvedHotelId = hotel?.id || hotel?._id || room?.hotel_id || room?.hotelId;
+        const resolvedRoomId = room?.id || room?._id;
+        if (!resolvedHotelId || !resolvedRoomId) {
+            setFeedback({ type: 'error', message: 'Missing hotel or room selection. Please return to the hotel page and choose a room.' });
+            return;
+        }
+
+        const todayIso = new Date().toISOString().split('T')[0];
+        if (!dates?.checkIn || !dates?.checkOut || dates.checkIn < todayIso || dates.checkOut <= dates.checkIn) {
+            setFeedback({ type: 'error', message: 'Please choose valid future check-in and check-out dates.' });
+            return;
+        }
+
         if (!guestDetails.firstName || !guestDetails.lastName || !guestDetails.email || !guestDetails.country || !guestDetails.phone) {
-            alert("Please fill in all required fields (*).");
+            setFeedback({ type: 'error', message: 'Please fill in all required guest details marked with (*).' });
             return;
         }
 
         if (paymentMethod === 'card') {
             if (!selectedSavedCard && (!cardDetails.cardNumber || !cardDetails.cardName || !cardDetails.expiryDate || !cardDetails.cvv)) {
-                alert("Please fill in all card details.");
+                setFeedback({ type: 'error', message: 'Please fill in all card details or select a saved card.' });
                 return;
             }
         }
 
         setIsProcessing(true);
         try {
+            const safeRoomCount = Math.max(1, Number(roomQty) || 1);
+            const safeAdults = Math.max(1, Number(guests?.adults) || 1);
+            const safeChildren = Math.max(0, Number(guests?.children) || 0);
             const bookingPayload = {
-                room_id: room.id || room._id,
+                hotel_id: resolvedHotelId,
+                room_id: resolvedRoomId,
                 check_in: dates.checkIn,
                 check_out: dates.checkOut,
-                adults: guests.adults,
-                children: guests.children,
-                room_count: roomQty,
-                total_price: totalPrice,
-                payment_token: 'tok_cash_on_arrival', 
+                adults: safeAdults,
+                children: safeChildren,
+                guests: safeAdults + safeChildren,
+                room_count: safeRoomCount,
+                payment_token: 'tok_cash_on_arrival',
                 payment_provider: paymentMethod,
-                status: 'incomplete', 
-                // New Fields mapped to Backend
+                payment_method: paymentMethod,
+                status: 'incomplete',
                 guest_first_name: guestDetails.firstName,
                 guest_last_name: guestDetails.lastName,
                 guest_email: guestDetails.email,
@@ -120,23 +139,25 @@ const BookingConfirmation = () => {
                 arrival_time: guestDetails.arrivalTime
             };
 
-            // Dynamically choose endpoint based on auth status
             const endpoint = user ? '/bookings' : '/bookings/guest';
             const res = await api.post(endpoint, bookingPayload);
-            
+
             if (res.status === 200 || res.status === 201) {
                 const bId = res.data.bookingId;
                 setDraftBookingId(bId);
-                
+
                 localStorage.setItem('incompleteBooking', JSON.stringify({
                     bookingId: bId,
                     details: bookingDetails
                 }));
-                
+
                 setCurrentStep(3);
             }
         } catch (err) {
-            alert(err.response?.data?.message || "Failed to save draft booking.");
+            setFeedback({
+                type: 'error',
+                message: err.response?.data?.message || 'Unable to save draft booking. Please review your stay details and try again.'
+            });
         } finally {
             setIsProcessing(false);
         }
@@ -144,16 +165,22 @@ const BookingConfirmation = () => {
 
     // STEP 3: Confirm and Complete
     const handleConfirmBooking = async () => {
+        setFeedback(null);
         setIsProcessing(true);
         try {
-            const endpoint = user ? `/bookings/${draftBookingId}/confirm` : `/bookings/guest/${draftBookingId}/confirm`; 
-            await api.put(endpoint); // Ensure backend has matching route if allowing guest confirms, or just rely on standard update
-            
-            localStorage.removeItem('incompleteBooking'); 
-            alert("🎉 Reservation Completed Successfully!");
-            navigate(user ? '/profile' : '/'); 
+            const endpoint = user ? `/bookings/${draftBookingId}/confirm` : `/bookings/guest/${draftBookingId}/confirm`;
+            await api.put(endpoint);
+
+            localStorage.removeItem('incompleteBooking');
+            setFeedback({ type: 'success', message: 'Reservation completed successfully! Redirecting to your bookings...' });
+            setTimeout(() => {
+                navigate(user ? '/profile' : '/');
+            }, 900);
         } catch (err) {
-            alert("Failed to confirm booking.");
+            setFeedback({
+                type: 'error',
+                message: err.response?.data?.message || 'Failed to confirm booking. Please try again.'
+            });
         } finally {
             setIsProcessing(false);
         }
@@ -170,7 +197,7 @@ const BookingConfirmation = () => {
                     <p className="summary-location"><MapPin size={14}/> {hotel.city}, {hotel.country}</p>
                     <div className="summary-divider"></div>
                     <div className="summary-details">
-                        <p><strong>Room:</strong> {room.title} (x{roomQty})</p>
+                        <p><strong>Room:</strong> {room.title || room.name || 'Standard Room'} (x{roomQty})</p>
                         <p><strong><Calendar size={14}/> Dates:</strong> {dates.checkIn} to {dates.checkOut}</p>
                         <p><strong><User size={14}/> Guests:</strong> {guests.adults} Adults, {guests.children} Children</p>
                     </div>
@@ -196,6 +223,23 @@ const BookingConfirmation = () => {
                 </div>
 
                 <div className="step-content-container fade-in">
+                    {feedback && (
+                        <div
+                            role="alert"
+                            className={`mb-5 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-sm font-medium ${
+                                feedback.type === 'success'
+                                    ? 'border-blue-200 bg-blue-50 text-blue-800'
+                                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                            }`}
+                        >
+                            {feedback.type === 'success' ? (
+                                <CheckCircle size={18} className="mt-0.5 shrink-0 text-blue-600" />
+                            ) : (
+                                <AlertCircle size={18} className="mt-0.5 shrink-0 text-rose-600" />
+                            )}
+                            <span>{feedback.message}</span>
+                        </div>
+                    )}
                     {currentStep === 2 && (
                         <div className="step-two-content">
                             
@@ -310,7 +354,7 @@ const BookingConfirmation = () => {
                                             >
                                                 <option value="">+ Use a new card</option>
                                                 {savedCards.map(c => (
-                                                    <option key={c.id} value={c.id}>{c.card_brand.toUpperCase()} ending in {c.card_last_four}</option>
+                                                    <option key={c.id} value={c.id}>{(c.card_brand || c.brand || 'Card').toUpperCase()} ending in {c.card_last_four || c.last4 || '****'}</option>
                                                 ))}
                                             </select>
                                         )}
@@ -351,7 +395,7 @@ const BookingConfirmation = () => {
                                             <CheckCircle size={24} color="#10b981" />
                                             <div>
                                                 <strong style={{ color: '#0f172a' }}>Using Saved Card</strong>
-                                                <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', color: '#64748b' }}>Your saved {savedCards.find(c => c.id == selectedSavedCard)?.card_brand} ending in {savedCards.find(c => c.id == selectedSavedCard)?.card_last_four} will be securely charged.</p>
+                                                <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', color: '#64748b' }}>Your saved {savedCards.find(c => c.id == selectedSavedCard)?.card_brand || savedCards.find(c => c.id == selectedSavedCard)?.brand || 'Card'} ending in {savedCards.find(c => c.id == selectedSavedCard)?.card_last_four || savedCards.find(c => c.id == selectedSavedCard)?.last4 || '****'} will be securely charged.</p>
                                             </div>
                                         </div>
                                     )}
@@ -374,7 +418,7 @@ const BookingConfirmation = () => {
                                     <h4 style={{ marginBottom: '15px', color: '#1e293b', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>Reservation Summary</h4>
                                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', fontSize: '0.95rem', color: '#475569' }}>
                                         <div><strong>Hotel:</strong> {hotel.name}</div>
-                                        <div><strong>Room:</strong> {room.title} (x{roomQty})</div>
+                                        <div><strong>Room:</strong> {room.title || room.name || 'Standard Room'} (x{roomQty})</div>
                                         <div><strong>Check-in:</strong> {dates.checkIn}</div>
                                         <div><strong>Check-out:</strong> {dates.checkOut}</div>
                                         <div><strong>Guests:</strong> {guests.adults} Adults, {guests.children} Children</div>

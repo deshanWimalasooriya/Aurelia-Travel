@@ -141,13 +141,96 @@ FALLBACK_PLACES: List[Dict[str, Any]] = [
 ]
 
 FALLBACK_HOTELS: List[Dict[str, Any]] = [
-    {"id": 1, "name": "Nine Skies Mountain Villa", "city": "Ella", "latitude": 6.8667, "longitude": 81.0466, "price_per_night": 95.0, "rating": 4.85, "description": "Tea-estate boutique stay overlooking Ella Gap.", "image_url": "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800"},
-    {"id": 2, "name": "Ella Cloud Ridge Cabins", "city": "Ella", "latitude": 6.8752, "longitude": 81.0535, "price_per_night": 75.0, "rating": 4.65, "description": "Cozy ridge eco-cabins near Little Adams Peak.", "image_url": "https://images.unsplash.com/photo-1520250497591-112f2f40a3f4?w=800"},
-    {"id": 3, "name": "Galle Heritage Courtyard", "city": "Galle", "latitude": 6.0268, "longitude": 80.2175, "price_per_night": 110.0, "rating": 4.90, "description": "Restored Dutch colonial courtyard inside Galle Fort.", "image_url": "https://images.unsplash.com/photo-1582719508461-905c673771fd?w=800"},
-    {"id": 4, "name": "Kandy Royal Lakeview Hotel", "city": "Kandy", "latitude": 7.2912, "longitude": 80.6401, "price_per_night": 85.0, "rating": 4.62, "description": "Lakeside luxury steps from Temple of the Tooth.", "image_url": "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=800"},
-    {"id": 5, "name": "Sigiriya Sanctuary Lodge", "city": "Sigiriya", "latitude": 7.9510, "longitude": 80.7420, "price_per_night": 120.0, "rating": 4.82, "description": "Jungle resort facing Lion Rock fortress.", "image_url": "https://images.unsplash.com/photo-1571896349842-33c89424de2d?w=800"},
-    {"id": 6, "name": "Mirissa Palm Cove Suites", "city": "Mirissa", "latitude": 5.9483, "longitude": 80.4590, "price_per_night": 90.0, "rating": 4.71, "description": "Beachfront suites steps from Coconut Tree Hill.", "image_url": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800"},
-    {"id": 7, "name": "Nuwara Eliya Grand Tea Manor", "city": "Nuwara Eliya", "latitude": 6.9685, "longitude": 80.7661, "price_per_night": 105.0, "rating": 4.78, "description": "Colonial hill-country manor near Gregory Lake.", "image_url": "https://images.unsplash.com/photo-1564501049412-61c2a3083791?w=800"},
+    {
+        "id": 1, "name": "Nine Skies Mountain Villa", "city": "Ella", "district": "Badulla", "province": "Uva",
+        "property_type": "Boutique Hotel", "star_rating": 5, "review_count": 142,
+        "latitude": 6.8667, "longitude": 81.0466, "price_per_night": 185.0, "rating": 4.85,
+        "amenities": ["Infinity Pool", "Mountain View", "Breakfast Included", "Spa & Ayurveda", "Free Wi-Fi"],
+        "services": ["Luxury Villa", "Tea Estate", "Quiet Sanctuary"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Quiet tea-estate boutique villa overlooking Ella Gap with infinity pool, lush tea plantation views, and private spa.",
+        "image_url": "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800",
+    },
+    {
+        "id": 2, "name": "Ella Cloud Ridge Cabins", "city": "Ella", "district": "Badulla", "province": "Uva",
+        "property_type": "Eco Lodge", "star_rating": 4, "review_count": 98,
+        "latitude": 6.8752, "longitude": 81.0535, "price_per_night": 135.0, "rating": 4.65,
+        "amenities": ["Mountain View", "Breakfast Included", "Free Parking", "Free Wi-Fi"],
+        "services": ["Eco Cabins", "Hiking Access"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Cozy ridge wooden eco-cabins near Little Adams Peak with fireplace lounge and misty mountain views.",
+        "image_url": "https://images.unsplash.com/photo-1520250497591-112f2f40a3f4?w=800",
+    },
+    {
+        "id": 3, "name": "Galle Heritage Courtyard", "city": "Galle", "district": "Galle", "province": "Southern",
+        "property_type": "Heritage Hotel", "star_rating": 5, "review_count": 210,
+        "latitude": 6.0268, "longitude": 80.2175, "price_per_night": 220.0, "rating": 4.90,
+        "amenities": ["Infinity Pool", "Spa & Ayurveda", "Air Conditioning", "Breakfast Included", "Free Wi-Fi"],
+        "services": ["Colonial Heritage", "Private Courtyard", "Luxury"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Restored 17th-century Dutch colonial luxury villa courtyard inside Galle Fort with plunge pool and Ayurveda spa.",
+        "image_url": "https://images.unsplash.com/photo-1582719508461-905c673771fd?w=800",
+    },
+    {
+        "id": 4, "name": "Unawatuna Reef Pavilion", "city": "Galle", "district": "Galle", "province": "Southern",
+        "property_type": "Resort", "star_rating": 4, "review_count": 118,
+        "latitude": 6.0112, "longitude": 80.2491, "price_per_night": 155.0, "rating": 4.55,
+        "amenities": ["Beachfront Access", "Air Conditioning", "Breakfast Included", "Free Wi-Fi"],
+        "services": ["Snorkeling", "Coastal Chill"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Breezy beachfront resort steps from calm turquoise snorkeling coves and relaxed seaside cafes.",
+        "image_url": "https://images.unsplash.com/photo-1540541338287-41700207dee6?w=800",
+    },
+    {
+        "id": 5, "name": "Kandy Royal Lakeview Hotel", "city": "Kandy", "district": "Kandy", "province": "Central",
+        "property_type": "Hotel", "star_rating": 4, "review_count": 175,
+        "latitude": 7.2912, "longitude": 80.6401, "price_per_night": 165.0, "rating": 4.62,
+        "amenities": ["Air Conditioning", "Breakfast Included", "Free Parking", "Free Wi-Fi"],
+        "services": ["City Center", "Lakeside"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Upscale lakeside hotel steps from Temple of the Sacred Tooth Relic with spacious family suites.",
+        "image_url": "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?w=800",
+    },
+    {
+        "id": 6, "name": "Hanthana Mist Boutique", "city": "Kandy", "district": "Kandy", "province": "Central",
+        "property_type": "Boutique Hotel", "star_rating": 4, "review_count": 86,
+        "latitude": 7.2654, "longitude": 80.6258, "price_per_night": 160.0, "rating": 4.74,
+        "amenities": ["Infinity Pool", "Mountain View", "Spa & Ayurveda", "Free Wi-Fi"],
+        "services": ["Forest Retreat", "Wellness", "Quiet Boutique"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Quiet hillside boutique sanctuary surrounded by Hanthana forest reserve with mountain infinity pool and spa.",
+        "image_url": "https://images.unsplash.com/photo-1596436889106-be35e843f974?w=800",
+    },
+    {
+        "id": 7, "name": "Sigiriya Sanctuary Lodge", "city": "Sigiriya", "district": "Matale", "province": "Central",
+        "property_type": "Resort", "star_rating": 5, "review_count": 164,
+        "latitude": 7.9510, "longitude": 80.7420, "price_per_night": 240.0, "rating": 4.82,
+        "amenities": ["Infinity Pool", "Spa & Ayurveda", "Air Conditioning", "Breakfast Included", "Free Parking"],
+        "services": ["Luxury Jungle Pavilions", "Private Plunge Pool"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Luxury forest pavilions facing Lion Rock fortress with private infinity pools and holistic Ayurveda spa.",
+        "image_url": "https://images.unsplash.com/photo-1571896349842-33c89424de2d?w=800",
+    },
+    {
+        "id": 8, "name": "Mirissa Palm Cove Suites", "city": "Mirissa", "district": "Matara", "province": "Southern",
+        "property_type": "Boutique Hotel", "star_rating": 4, "review_count": 134,
+        "latitude": 5.9483, "longitude": 80.4590, "price_per_night": 175.0, "rating": 4.71,
+        "amenities": ["Beachfront Access", "Infinity Pool", "Air Conditioning", "Free Wi-Fi"],
+        "services": ["Oceanfront", "Romantic Sunsets"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Boutique beachfront suites steps from Coconut Tree Hill with ocean-view infinity pool and chill lounge.",
+        "image_url": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=800",
+    },
+    {
+        "id": 9, "name": "Nuwara Eliya Grand Tea Manor", "city": "Nuwara Eliya", "district": "Nuwara Eliya", "province": "Central",
+        "property_type": "Heritage Hotel", "star_rating": 5, "review_count": 152,
+        "latitude": 6.9685, "longitude": 80.7661, "price_per_night": 195.0, "rating": 4.78,
+        "amenities": ["Mountain View", "Spa & Ayurveda", "Breakfast Included", "Free Parking", "Free Wi-Fi"],
+        "services": ["High Tea", "Colonial Manor", "Tea Estate Views"],
+        "room_types": ["Standard", "Deluxe"],
+        "description": "Classic colonial hill-country manor near Gregory Lake with manicured tea gardens, fireplace, and spa.",
+        "image_url": "https://images.unsplash.com/photo-1564501049412-61c2a3083791?w=800",
+    },
 ]
 
 
@@ -198,12 +281,18 @@ def fetch_hotels(city: Optional[str] = None) -> List[Dict[str, Any]]:
         if conn is not None:
             with conn.cursor(cursor_factory=RealDictCursor) as cur:
                 sql = """
-                    SELECT h.id, h.name, h.city, h.latitude, h.longitude, h.rating, h.description,
-                           COALESCE(MIN(r.price_per_night), 85.00) AS price_per_night,
+                    SELECT h.id, h.name, h.city, h.district, h.province, h.address,
+                           h.property_type, h.star_rating, h.review_count, h.services,
+                           h.latitude, h.longitude, h.rating, h.description,
+                           COALESCE(MIN(r.price_per_night), 145.00) AS price_per_night,
+                           COALESCE(ARRAY_AGG(DISTINCT r.room_type) FILTER (WHERE r.room_type IS NOT NULL), ARRAY['Standard']) AS room_types,
+                           COALESCE(ARRAY_AGG(DISTINCT a.name) FILTER (WHERE a.name IS NOT NULL), ARRAY[]::text[]) AS amenities,
                            COALESCE((SELECT hi.image_url FROM hotel_images hi WHERE hi.hotel_id = h.id ORDER BY hi.display_order ASC LIMIT 1),
                                     'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800') AS image_url
                     FROM hotels h
                     LEFT JOIN rooms r ON r.hotel_id = h.id AND r.is_active = TRUE
+                    LEFT JOIN hotel_amenities ha ON ha.hotel_id = h.id
+                    LEFT JOIN amenities a ON a.id = ha.amenity_id
                     WHERE h.is_active = TRUE
                 """
                 params: tuple[Any, ...] = ()
@@ -217,8 +306,13 @@ def fetch_hotels(city: Optional[str] = None) -> List[Dict[str, Any]]:
                     for r in rows:
                         r["latitude"] = float(r["latitude"])
                         r["longitude"] = float(r["longitude"])
-                        r["price_per_night"] = float(r.get("price_per_night", 85.0))
+                        r["price_per_night"] = float(r.get("price_per_night", 145.0))
                         r["rating"] = float(r.get("rating", 4.5))
+                        r["star_rating"] = int(r.get("star_rating", 4) or 4)
+                        r["review_count"] = int(r.get("review_count", 0) or 0)
+                        r["amenities"] = list(r.get("amenities") or [])
+                        r["room_types"] = list(r.get("room_types") or [])
+                        r["style_tags"] = list(r.get("services") or [])
                     return rows
     except Exception:
         pass

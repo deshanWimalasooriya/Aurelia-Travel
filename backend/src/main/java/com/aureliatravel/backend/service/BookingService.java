@@ -47,15 +47,24 @@ public class BookingService {
 
     @Transactional
     public Map<String, Object> createBooking(Map<String, Object> req, AuthUserPrincipal principal) {
-        Long hotelId = toLong(req.get("hotel_id"), req.get("hotelId"));
-        Long roomId = toLong(req.get("room_id"), req.get("roomId"));
-        LocalDate checkIn = LocalDate.parse(String.valueOf(req.getOrDefault("check_in", req.get("checkIn"))));
-        LocalDate checkOut = LocalDate.parse(String.valueOf(req.getOrDefault("check_out", req.get("checkOut"))));
-        int guests = toInt(req.getOrDefault("guests", 1), 1);
-        int roomCount = toInt(req.getOrDefault("room_count", req.getOrDefault("roomCount", 1)), 1);
+        Long hotelId = extractRequiredLong(req, "hotel_id", "hotel_id", "hotelId");
+        Long roomId = extractRequiredLong(req, "room_id", "room_id", "roomId", "roomTypeId", "room_type_id");
+        LocalDate checkIn = extractRequiredDate(req, "check_in", "check_in", "checkIn");
+        LocalDate checkOut = extractRequiredDate(req, "check_out", "check_out", "checkOut");
+        int guests = extractGuests(req);
+        int roomCount = extractRoomCount(req);
 
+        if (checkIn.isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "check_in cannot be in the past");
+        }
         if (!checkOut.isAfter(checkIn)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "check_out must be after check_in");
+        }
+        if (roomCount <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "room_count must be at least 1");
+        }
+        if (guests <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "guests must be at least 1");
         }
         long nights = ChronoUnit.DAYS.between(checkIn, checkOut);
         if (nights > 60) {
@@ -101,9 +110,8 @@ public class BookingService {
         }
         availabilityRepository.saveAll(lockedSlots);
 
-        BigDecimal totalPrice = req.get("total_price") != null
-                ? new BigDecimal(String.valueOf(req.get("total_price")))
-                : computedTotal;
+        // Always enforce server-calculated pricing; ignore any client-supplied total_price/totalPrice
+        BigDecimal totalPrice = computedTotal;
         BigDecimal rate = hotel.getCommissionRate() != null ? hotel.getCommissionRate() : new BigDecimal("10.00");
         BigDecimal commission = totalPrice.multiply(rate)
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
@@ -211,8 +219,22 @@ public class BookingService {
     }
 
     public List<Map<String, Object>> hotelBookings(Long hotelId) {
+        return hotelBookings(hotelId, null);
+    }
+
+    public List<Map<String, Object>> hotelBookings(Long hotelId, AuthUserPrincipal principal) {
+        Hotel hotel = hotelRepository.findById(hotelId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        if (principal == null || (!principal.isAdmin() && !Objects.equals(hotel.getManagerId(), principal.getId()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to view bookings for this hotel");
+        }
+        Room fallbackRoom = null;
         return bookingRepository.findByHotelIdOrderByCreatedAtDesc(hotelId).stream()
-                .map(b -> toBookingMap(b, null, null))
+                .map(b -> toBookingMap(
+                        b,
+                        hotel,
+                        roomRepository.findById(b.getRoomId()).orElse(fallbackRoom)
+                ))
                 .toList();
     }
 
@@ -220,6 +242,22 @@ public class BookingService {
     public Map<String, Object> updateStatus(Long bookingId, String status) {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        return applyStatusUpdate(booking, status);
+    }
+
+    @Transactional
+    public Map<String, Object> updateStatus(Long bookingId, String status, AuthUserPrincipal principal) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
+        boolean isHotelOwner = hotel != null && principal != null && Objects.equals(hotel.getManagerId(), principal.getId());
+        if (principal == null || (!principal.isAdmin() && !isHotelOwner)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to update booking status");
+        }
+        return applyStatusUpdate(booking, status);
+    }
+
+    private Map<String, Object> applyStatusUpdate(Booking booking, String status) {
         if ("cancelled".equalsIgnoreCase(status) && !"cancelled".equalsIgnoreCase(booking.getStatus())) {
             List<RoomAvailability> slots = availabilityRepository.findAndLockForStay(
                     booking.getRoomId(), booking.getCheckIn(), booking.getCheckOut()
@@ -234,19 +272,38 @@ public class BookingService {
         return Map.of("success", true, "data", toBookingMap(booking, null, null));
     }
 
-    public Map<String, Object> getById(Long id) {
+    public Map<String, Object> getById(Long id, AuthUserPrincipal principal) {
         Booking booking = bookingRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
+        boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
+        boolean isHotelManager = principal != null && hotel != null && hotel.getManagerId() != null && Objects.equals(hotel.getManagerId(), principal.getId());
+        boolean isAdmin = principal != null && principal.isAdmin();
+
+        if (!isOwner && !isHotelManager && !isAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to access this booking");
+        }
+
         return toBookingMap(
                 booking,
-                hotelRepository.findById(booking.getHotelId()).orElse(null),
+                hotel,
                 roomRepository.findById(booking.getRoomId()).orElse(null)
         );
     }
 
     @Transactional
-    public void cancelAndDelete(Long id) {
-        updateStatus(id, "cancelled");
+    public void cancelAndDelete(Long id, AuthUserPrincipal principal) {
+        Booking booking = bookingRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
+        boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
+        boolean isHotelManager = principal != null && hotel != null && hotel.getManagerId() != null && Objects.equals(hotel.getManagerId(), principal.getId());
+        boolean isAdmin = principal != null && principal.isAdmin();
+
+        if (!isOwner && !isHotelManager && !isAdmin) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to delete this booking");
+        }
+        applyStatusUpdate(booking, "cancelled");
         bookingRepository.deleteById(id);
     }
 
@@ -282,15 +339,68 @@ public class BookingService {
         return map;
     }
 
-    private Long toLong(Object a, Object b) {
-        Object val = a != null ? a : b;
-        if (val == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing required ID field");
-        return Long.parseLong(String.valueOf(val));
+    private Long extractRequiredLong(Map<String, Object> req, String canonicalField, String... candidateKeys) {
+        for (String key : candidateKeys) {
+            Object val = req.get(key);
+            if (val != null) {
+                String raw = String.valueOf(val).trim();
+                if (!raw.isBlank() && !"null".equalsIgnoreCase(raw)) {
+                    try {
+                        return Long.parseLong(raw);
+                    } catch (NumberFormatException ex) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid numeric value for field: " + canonicalField);
+                    }
+                }
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing required field: " + canonicalField);
+    }
+
+    private LocalDate extractRequiredDate(Map<String, Object> req, String canonicalField, String... candidateKeys) {
+        for (String key : candidateKeys) {
+            Object val = req.get(key);
+            if (val != null) {
+                String raw = String.valueOf(val).trim();
+                if (!raw.isBlank() && !"null".equalsIgnoreCase(raw)) {
+                    try {
+                        return LocalDate.parse(raw);
+                    } catch (Exception ex) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid ISO date for field: " + canonicalField);
+                    }
+                }
+            }
+        }
+        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Missing required field: " + canonicalField);
+    }
+
+    private int extractGuests(Map<String, Object> req) {
+        if (req.get("guests") != null) {
+            return toInt(req.get("guests"), 1);
+        }
+        if (req.get("adults") != null || req.get("children") != null) {
+            int adults = toInt(req.get("adults"), 1);
+            int children = Math.max(0, toInt(req.get("children"), 0));
+            return adults + children;
+        }
+        return 1;
+    }
+
+    private int extractRoomCount(Map<String, Object> req) {
+        Object val = req.get("room_count");
+        if (val == null) val = req.get("roomCount");
+        if (val == null) val = req.get("quantity");
+        return toInt(val, 1);
     }
 
     private int toInt(Object val, int fallback) {
         if (val == null) return fallback;
-        return Integer.parseInt(String.valueOf(val));
+        String raw = String.valueOf(val).trim();
+        if (raw.isBlank() || "null".equalsIgnoreCase(raw)) return fallback;
+        try {
+            return Integer.parseInt(raw);
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid integer value: " + raw);
+        }
     }
 
     private String strOrNull(Object a, Object b) {

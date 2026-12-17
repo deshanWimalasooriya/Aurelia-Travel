@@ -6,37 +6,28 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: calc(100vh - 76px); /* Account for header height */
+  min-height: calc(100vh - 76px);
   padding: 40px 20px;
-  
-  /* --- UPDATED: Light, airy background to seamlessly match the white header/footer --- */
-  background-image: 
-    linear-gradient(rgba(255, 255, 255, 0.85), rgba(241, 245, 249, 0.95)), 
-    url('https://images.unsplash.com/photo-1542314831-c6a4d1409e50?q=80&w=2000&auto=format&fit=crop'); /* Elegant, bright resort texture */
-  background-size: cover;
-  background-position: center;
-  background-attachment: fixed;
+  background-color: var(--color-background, #f8fafc);
 }
 
 .auth-card-container {
   display: flex;
   width: 100%;
-  max-width: 1000px;
+  max-width: 1040px;
   background: var(--color-surface, #ffffff);
-  
-  /* --- UPDATED: Softer, luxurious shadow for light backgrounds --- */
-  border-radius: 24px; 
-  box-shadow: 0 20px 40px -10px rgba(15, 23, 42, 0.12); 
+  border-radius: 20px;
+  box-shadow: var(--shadow-md);
   overflow: hidden;
-  min-height: 650px;
+  min-height: 620px;
   position: relative;
-  border: 1px solid rgba(226, 232, 240, 0.8); /* Subtle border for definition */
+  border: 1px solid var(--border-subtle, #e2e8f0);
 }
 
-/* --- LEFT SIDE: VISUALS --- */
+/* --- LEFT SIDE: SUNLIT SRI LANKA VILLA --- */
 .auth-visual-side {
-  width: 50%;
-  background-image: url('https://images.unsplash.com/photo-1436491865332-7a61a109cc05?q=80&w=2074&auto=format&fit=crop');
+  width: 48%;
+  background-image: url('https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1400&q=85');
   background-size: cover;
   background-position: center;
   position: relative;
@@ -46,45 +37,44 @@
 .visual-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to bottom, rgba(15, 23, 42, 0.3), rgba(15, 23, 42, 0.9));
+  background: linear-gradient(to bottom, rgba(2, 6, 23, 0.25), rgba(2, 6, 23, 0.78));
   padding: 40px;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
 }
 
 .visual-tag {
-    font-size: 0.75rem;
-    letter-spacing: 2px;
-    font-weight: 700;
-    opacity: 0.9;
-    color: #cbd5e1; /* Lighter color to pop against dark background */
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.9);
 }
 
 .visual-text-content {
-    margin-top: 60px; /* Pushes the text down naturally now that testimonial is gone */
+    margin-top: auto;
 }
 
 .visual-heading {
-    font-size: 2.8rem;
-    line-height: 1.1;
-    font-weight: 800;
-    margin-bottom: 20px;
+    font-family: var(--font-display, 'Playfair Display', Georgia, serif);
+    font-size: 2.5rem;
+    line-height: 1.12;
+    font-weight: 600;
+    margin-bottom: 14px;
     color: #ffffff;
-    text-shadow: 0 2px 10px rgba(0,0,0,0.3);
 }
 
 .visual-subtext {
-    font-size: 1.05rem;
-    opacity: 0.9;
+    font-size: 0.98rem;
+    opacity: 0.92;
     line-height: 1.6;
-    max-width: 90%;
-    text-shadow: 0 1px 5px rgba(0,0,0,0.5);
+    max-width: 92%;
 }
 
 /* --- RIGHT SIDE: FORM --- */
 .auth-form-side {
-  width: 50%;
-  padding: 50px;
+  width: 52%;
+  padding: 48px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -93,10 +83,11 @@
 }
 
 .form-header h2 {
-    font-size: 1.8rem;
-    color: var(--color-dark, #0f172a);
-    margin-bottom: 8px;
-    font-weight: 800;
+    font-family: var(--font-display, 'Playfair Display', Georgia, serif);
+    font-size: 1.9rem;
+    color: var(--text-main, #0f172a);
+    margin-bottom: 6px;
+    font-weight: 600;
 }
 
 .sub-header {
@@ -284,21 +275,20 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    background: var(--color-dark, #0f172a);
+    background: #2563eb;
     color: white;
     border: none;
-    padding: 14px;
-    border-radius: 8px;
-    font-size: 1rem;
+    padding: 14px 20px;
+    border-radius: 9999px;
+    font-size: 0.95rem;
     font-weight: 600;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease;
     margin-top: 10px;
 }
 
 .submit-btn-animated:hover:not(:disabled) {
-    background: var(--color-primary, #2563eb);
-    transform: translateY(-2px);
+    background: #1d4ed8;
     box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
 }
 

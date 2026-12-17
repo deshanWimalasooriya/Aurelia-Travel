@@ -1,9 +1,9 @@
-"""Feature engineering combining user preferences, place/hotel attributes, and live weather."""
+"""Feature engineering combining user preferences, learned profile weights, place/hotel attributes, and live weather."""
 
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.schemas import WeatherSnapshot
 
@@ -20,6 +20,11 @@ FEATURE_COLUMNS: List[str] = [
     "popularity_score",
     "duration_hours",
     "text_keyword_bonus",
+    "description_match_score",
+    "luxury_affinity_score",
+    "vibe_alignment_score",
+    "route_proximity_km",
+    "budget_fit_ratio",
 ]
 
 
@@ -38,7 +43,6 @@ def compute_weather_suitability(
     sens = _sensitivity_to_num(weather_sensitivity)
 
     if is_indoor:
-        # Boost sheltered tea factories, temples, and museums when rain probability increases
         return round(min(1.0, 0.72 + 0.28 * rain_prob), 4)
 
     penalty = rain_prob * sens * 0.85
@@ -53,6 +57,8 @@ def extract_place_features(
     has_vehicle: bool,
     weather: WeatherSnapshot,
     description: str = "",
+    user_profile: Optional[Dict[str, Any]] = None,
+    anchor_coords: Optional[tuple[float, float]] = None,
 ) -> Dict[str, float]:
     place_vibes = [str(v).lower() for v in (place.get("vibe_tags") or [])]
     req_vibes = [str(v).lower() for v in (user_vibes or []) if v]
@@ -61,6 +67,16 @@ def extract_place_features(
         vibe_overlap = matches / len(req_vibes)
     else:
         vibe_overlap = 0.5
+
+    profile = user_profile or {}
+    luxury_affinity = float(profile.get("luxury_affinity_score", profile.get("luxuryAffinityScore", 0.5)) or 0.5)
+    luxury_affinity = max(0.0, min(1.0, luxury_affinity))
+    vibe_weights = profile.get("vibe_weights", profile.get("vibeWeights", {})) or {}
+
+    # Incorporate user's learned vibe_weights dynamically
+    learned_vibe_scores = [float(vibe_weights.get(v, 0.5)) for v in place_vibes if v in vibe_weights]
+    learned_vibe_avg = (sum(learned_vibe_scores) / len(learned_vibe_scores)) if learned_vibe_scores else 0.5
+    vibe_alignment = round(min(1.0, (vibe_overlap * 0.65) + (learned_vibe_avg * 0.35)), 4)
 
     ideal_partners = [str(p).lower() for p in (place.get("ideal_partners") or ["solo", "couple", "friends", "family"])]
     partner_match = 1.0 if partners.lower() in ideal_partners else 0.35
@@ -77,7 +93,6 @@ def extract_place_features(
     wsens_num = _sensitivity_to_num(wsens_str)
     suitability = compute_weather_suitability(is_indoor, wsens_str, weather)
 
-    # Lightweight keyword alignment with optional user free-text note
     kw_bonus = 0.0
     note = (description or "").strip().lower()
     if note:
@@ -85,6 +100,10 @@ def extract_place_features(
         tokens = [t for t in note.replace(",", " ").split() if len(t) > 3]
         hits = sum(1 for t in tokens if t in haystack)
         kw_bonus = min(1.0, hits * 0.35)
+
+    prox_km = 5.0
+    if anchor_coords is not None:
+        prox_km = round(haversine_km(anchor_coords[0], anchor_coords[1], float(place["latitude"]), float(place["longitude"])), 2)
 
     return {
         "vibe_overlap_ratio": round(vibe_overlap, 4),
@@ -99,6 +118,11 @@ def extract_place_features(
         "popularity_score": float(place.get("popularity_score", 7.5) or 7.5),
         "duration_hours": round(float(place.get("estimated_duration_mins", 90) or 90) / 60.0, 2),
         "text_keyword_bonus": kw_bonus,
+        "description_match_score": kw_bonus,
+        "luxury_affinity_score": round(luxury_affinity, 4),
+        "vibe_alignment_score": vibe_alignment,
+        "route_proximity_km": prox_km,
+        "budget_fit_ratio": round(budget_ratio, 4),
     }
 
 

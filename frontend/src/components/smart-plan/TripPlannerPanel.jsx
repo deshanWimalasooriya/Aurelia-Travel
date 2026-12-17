@@ -1,9 +1,9 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Sparkles, User, Heart, Users, Baby, CheckCircle2, RotateCcw,
+  Compass, User, Heart, Users, Baby, CheckCircle2, RotateCcw,
   SlidersHorizontal, ChevronDown, ChevronUp, X, Loader2, MapPin, BedDouble,
-  Navigation, Flag
+  Navigation, Flag, Coffee, Wind, Mountain, Trees, Landmark, Waves, Sun, CloudSun, Route
 } from 'lucide-react';
 import { useTheme } from '../../context/ThemeContext';
 import { MAJOR_START_END_LOCATIONS } from '../../data/sriLankaRegions';
@@ -16,13 +16,13 @@ const PARTNER_OPTIONS = [
 ];
 
 const VIBE_OPTIONS = [
-  { id: 'Chill', label: 'Chill', emoji: '☕' },
-  { id: 'Calm', label: 'Calm', emoji: '🧘' },
-  { id: 'Adventure', label: 'Adventure', emoji: '⛰️' },
-  { id: 'Nature', label: 'Nature', emoji: '🌿' },
-  { id: 'Culture', label: 'Culture', emoji: '🏛️' },
-  { id: 'Beach', label: 'Beach', emoji: '🏖️' },
-  { id: 'Romantic', label: 'Romantic', emoji: '🌅' }
+  { id: 'Chill', label: 'Chill', icon: Coffee },
+  { id: 'Calm', label: 'Calm', icon: Wind },
+  { id: 'Adventure', label: 'Adventure', icon: Mountain },
+  { id: 'Nature', label: 'Nature', icon: Trees },
+  { id: 'Culture', label: 'Culture', icon: Landmark },
+  { id: 'Beach', label: 'Beach', icon: Waves },
+  { id: 'Romantic', label: 'Romantic', icon: Sun }
 ];
 
 const ACTIVE_PILL_CLASS =
@@ -38,6 +38,7 @@ const DEFAULT_CREATE_PREFS = {
   partners: 'Couple',
   hasVehicle: true,
   vibes: ['Chill', 'Nature'],
+  accommodationDescription: '',
   description: ''
 };
 
@@ -49,6 +50,7 @@ const DEFAULT_EXTEND_PREFS = {
   partners: 'Couple',
   hasVehicle: true,
   vibes: ['Nature', 'Calm'],
+  accommodationDescription: '',
   description: ''
 };
 
@@ -187,6 +189,7 @@ export default function TripPlannerPanel({
   isGenerating = false,
   generatedTrip = null,
   initialPreferences = null,
+  learnedProfile = null,
   onGenerate,
   onConfirmTrip,
   onResetTrip,
@@ -207,6 +210,10 @@ export default function TripPlannerPanel({
     return {
       ...base,
       ...initialPreferences,
+      accommodationDescription:
+        initialPreferences.accommodationDescription ||
+        initialPreferences.description ||
+        base.accommodationDescription,
       budgetInput:
         initialPreferences.budget !== undefined
           ? String(initialPreferences.budget)
@@ -214,6 +221,7 @@ export default function TripPlannerPanel({
     };
   });
 
+  const [ignorePersonalization, setIgnorePersonalization] = useState(false);
   const [startError, setStartError] = useState('');
   const [budgetError, setBudgetError] = useState('');
   const [showFormWhenRevealed, setShowFormWhenRevealed] = useState(false);
@@ -296,6 +304,7 @@ export default function TripPlannerPanel({
     const cleanEnd = (prefs.endLocation || '').trim();
     const effectiveEndLocation = cleanEnd || effectiveStart;
 
+    const accomDesc = (prefs.accommodationDescription || prefs.description || '').trim();
     onGenerate({
       startLocation: effectiveStart,
       endLocation: effectiveEndLocation,
@@ -306,7 +315,9 @@ export default function TripPlannerPanel({
       partners: prefs.partners,
       hasVehicle: Boolean(prefs.hasVehicle),
       vibes: prefs.vibes,
-      description: (prefs.description || '').trim()
+      accommodationDescription: accomDesc,
+      description: accomDesc,
+      ignorePersonalization
     });
   };
 
@@ -356,19 +367,19 @@ export default function TripPlannerPanel({
       {/* ================================================================== */}
       {/* HEADER                                                             */}
       {/* ================================================================== */}
-      <div className="pb-4 mb-5 border-b border-slate-200/70 dark:border-slate-800/80 flex items-start justify-between gap-3">
+      <div className="pb-4 mb-5 border-b border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200/70 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 text-xs font-semibold mb-2">
-            <Sparkles size={12} />
-            <span>{isExtend ? 'Extend Active Journey' : 'AI Surprise Getaway'}</span>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800/60 text-blue-600 dark:text-blue-400 text-[11px] font-semibold uppercase tracking-wider mb-2">
+            <Compass size={12} strokeWidth={1.75} />
+            <span>{isExtend ? 'Extend Active Journey' : 'Curated Island Concierge'}</span>
           </div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight leading-snug">
-            {isExtend ? 'Extend Your Trip' : 'Surprise Trip Planner'}
+          <h2 className="font-serif text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight leading-snug">
+            {isExtend ? 'Extend Your Trip' : 'Smart Trip Planner'}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+          <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
             {isExtend
-              ? 'Add consecutive days, new attractions & stays onto your route.'
-              : "No destination needed — share your mood & budget and we'll reveal your trip."}
+              ? 'Add consecutive days, local attractions, and stays onto your route.'
+              : 'Share your pace, stay preferences, and budget — we assemble a tailored Sri Lankan itinerary.'}
           </p>
         </div>
 
@@ -395,15 +406,15 @@ export default function TripPlannerPanel({
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
-                <Sparkles size={11} />
-                Surprise Revealed!
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                <Compass size={11} strokeWidth={1.75} />
+                Recommended Destination
               </span>
-              <h3 className="text-lg font-bold text-slate-900 dark:text-white leading-tight mt-0.5">
+              <h3 className="font-serif text-xl font-semibold text-slate-900 dark:text-slate-100 leading-tight mt-0.5">
                 {generatedTrip.destination}, Sri Lanka
               </h3>
             </div>
-            <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-emerald-700 dark:text-emerald-400 flex-shrink-0">
+            <span className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-900 dark:text-slate-100 tabular-nums flex-shrink-0">
               ${generatedTrip.totalEstimatedCost} / ${generatedTrip.budget}
             </span>
           </div>
@@ -413,9 +424,12 @@ export default function TripPlannerPanel({
           </p>
 
           {generatedTrip.weatherSummary && (
-            <div className="px-3 py-2 rounded-lg bg-sky-50/90 dark:bg-sky-950/60 border border-sky-200/70 dark:border-sky-800/60 flex items-center justify-between gap-2 text-[11px] font-semibold text-sky-800 dark:text-sky-200">
-              <span>🌦 {generatedTrip.weatherSummary.condition}</span>
-              <span>{generatedTrip.weatherSummary.tempMaxC}°C · {Math.round(generatedTrip.weatherSummary.rainProbability || 0)}% rain</span>
+            <div className="px-3 py-2 rounded-lg bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 flex items-center justify-between gap-2 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+              <span className="inline-flex items-center gap-1.5">
+                <CloudSun size={13} strokeWidth={1.75} />
+                {generatedTrip.weatherSummary.condition}
+              </span>
+              <span className="tabular-nums">{generatedTrip.weatherSummary.tempMaxC}°C · {Math.round(generatedTrip.weatherSummary.rainProbability || 0)}% rain</span>
             </div>
           )}
 
@@ -442,8 +456,11 @@ export default function TripPlannerPanel({
               <span>{tripSummaryStats.placesCount} Places</span>
             </div>
             <div className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/90 dark:bg-slate-900/80 text-slate-700 dark:text-slate-200">
-              <BedDouble size={14} className="text-indigo-500 flex-shrink-0" />
-              <span>{generatedTrip.daysCount} {generatedTrip.daysCount === 1 ? 'Day' : 'Days'}</span>
+              <BedDouble size={14} strokeWidth={1.75} className="text-blue-600 dark:text-blue-400 flex-shrink-0" />
+              <span>
+                {generatedTrip.daysCount} {generatedTrip.daysCount === 1 ? 'Day' : 'Days'}
+                {Number(generatedTrip.totalRouteDistanceKm) > 0 ? ` · ${generatedTrip.totalRouteDistanceKm} km` : ''}
+              </span>
             </div>
           </div>
 
@@ -632,6 +649,7 @@ export default function TripPlannerPanel({
                     >
                       <Icon
                         size={17}
+                        strokeWidth={1.75}
                         className={active ? 'text-white' : 'text-slate-500 dark:text-slate-400'}
                       />
                       <span className="text-xs leading-none">{p.label}</span>
@@ -672,7 +690,7 @@ export default function TripPlannerPanel({
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
-                  Trip Vibe
+                  Trip Pace &amp; Vibe
                 </span>
                 <span className="text-xs text-slate-500 dark:text-slate-400">
                   Select 1–2
@@ -680,6 +698,7 @@ export default function TripPlannerPanel({
               </div>
               <div className="flex flex-wrap gap-2">
                 {VIBE_OPTIONS.map((v) => {
+                  const VibeIcon = v.icon;
                   const active = prefs.vibes.includes(v.id);
                   return (
                     <button
@@ -690,22 +709,59 @@ export default function TripPlannerPanel({
                         active ? ACTIVE_PILL_CLASS : INACTIVE_PILL_CLASS
                       }`}
                     >
+                      <VibeIcon size={14} strokeWidth={1.75} />
                       <span>{v.label}</span>
-                      <span>{v.emoji}</span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            {/* 7. EXTRA NOTES (OPTIONAL) */}
+            {/* LEARNED PERSONALIZATION INSIGHT PILLS */}
+            {!isExtend && learnedProfile?.hasLearnedSignals && (
+              <div className="p-3 rounded-xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200/80 dark:border-blue-800/60 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">
+                    <Compass size={12} strokeWidth={1.75} />
+                    <span>{ignorePersonalization ? 'Personalization Paused' : learnedProfile.summaryLabel}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIgnorePersonalization(prev => !prev)}
+                    className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 border border-blue-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-blue-400 cursor-pointer"
+                  >
+                    {ignorePersonalization ? 'Re-enable' : 'Override'}
+                  </button>
+                </div>
+                {!ignorePersonalization && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {learnedProfile.comfortTier && (
+                      <span className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 text-[10px] font-semibold text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700">
+                        {learnedProfile.comfortTier}
+                      </span>
+                    )}
+                    {(learnedProfile.topVibes || []).slice(0, 2).map(v => (
+                      <span
+                        key={v.name}
+                        className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-900 text-[10px] font-semibold text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60 tabular-nums"
+                      >
+                        {v.name} ({Math.round((v.score || 0.5) * 100)}%)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 7. ACCOMMODATION & STAY DESCRIPTION */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor={`planner-notes-${mode}`}
-                  className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200"
+                  className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"
                 >
-                  Extra Notes
+                  <BedDouble size={14} strokeWidth={1.75} className="text-blue-600 dark:text-blue-400" />
+                  <span>Ideal Stay Description</span>
                 </label>
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 flex-shrink-0">
                   Optional
@@ -713,10 +769,14 @@ export default function TripPlannerPanel({
               </div>
               <textarea
                 id={`planner-notes-${mode}`}
-                rows={2}
-                value={prefs.description}
-                onChange={(e) => setPrefs(prev => ({ ...prev, description: e.target.value }))}
-                placeholder="e.g., quiet cafes, misty views, no long hikes..."
+                rows={3}
+                value={prefs.accommodationDescription}
+                onChange={(e) => setPrefs(prev => ({
+                  ...prev,
+                  accommodationDescription: e.target.value,
+                  description: e.target.value
+                }))}
+                placeholder="Describe your ideal stay: quiet eco-villa, infinity pool, tea plantation view..."
                 className="w-full p-3 text-sm rounded-xl border border-slate-300 dark:border-slate-700 !bg-white dark:!bg-slate-800 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-blue-500 resize-none"
               />
             </div>
@@ -726,24 +786,24 @@ export default function TripPlannerPanel({
               <button
                 type="submit"
                 disabled={isGenerating}
-                className="w-full min-h-[48px] py-3.5 px-5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-sm shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed active:scale-[0.99]"
+                className="w-full min-h-[48px] py-3.5 px-5 rounded-full bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed"
               >
                 {isGenerating ? (
                   <>
                     <Loader2 size={16} className="animate-spin text-white" />
                     <span className="text-white">
-                      {isExtend ? 'Adding Extra Days...' : 'Generating Surprise Trip...'}
+                      {isExtend ? 'Adding Extra Days...' : 'Building Your Itinerary...'}
                     </span>
                   </>
                 ) : (
                   <>
-                    <Sparkles size={16} className="text-white" />
+                    <Route size={16} strokeWidth={1.75} className="text-white" />
                     <span className="text-white">
                       {isExtend
-                        ? 'Generate & Add Extra Days'
+                        ? 'Add Extra Days'
                         : generatedTrip
-                          ? 'Regenerate Surprise Trip'
-                          : 'Generate Surprise Trip'}
+                          ? 'Update Itinerary'
+                          : 'Plan My Trip'}
                     </span>
                   </>
                 )}

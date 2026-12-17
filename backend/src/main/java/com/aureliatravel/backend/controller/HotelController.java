@@ -81,8 +81,11 @@ public class HotelController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
-    public Map<String, Object> deleteHotel(@PathVariable Long id) {
-        hotelService.deleteHotel(id);
+    public Map<String, Object> deleteHotel(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        hotelService.deleteHotel(id, principal);
         return Map.of("success", true, "message", "Hotel deactivated");
     }
 }

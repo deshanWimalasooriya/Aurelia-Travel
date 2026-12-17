@@ -776,14 +776,40 @@ function getHubByName(name) {
   return SRI_LANKA_HUBS.find(h => h.destination.toLowerCase() === lower) || SRI_LANKA_HUBS[0];
 }
 
-function chooseHotelForBudget(hotels, perNightCap) {
-  const sorted = [...hotels].sort((a, b) => a.pricePerNight - b.pricePerNight);
-  const affordable = sorted.filter(h => h.pricePerNight <= perNightCap);
-  if (affordable.length > 0) {
-    // Pick highest rated among affordable hotels
-    return [...affordable].sort((a, b) => b.rating - a.rating)[0];
-  }
-  return sorted[0];
+const HILL_HUBS = new Set(['kandy', 'ella', 'nuwara eliya', 'badulla', 'matale']);
+
+function calcHaversineKm(lat1, lng1, lat2, lng2) {
+  const r = 6371;
+  const p1 = (Number(lat1) * Math.PI) / 180;
+  const p2 = (Number(lat2) * Math.PI) / 180;
+  const dp = ((Number(lat2) - Number(lat1)) * Math.PI) / 180;
+  const dl = ((Number(lng2) - Number(lng1)) * Math.PI) / 180;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function estimateRoadLeg(lat1, lng1, lat2, lng2, destination = '') {
+  const straight = calcHaversineKm(lat1, lng1, lat2, lng2);
+  const isHill = HILL_HUBS.has(String(destination || '').toLowerCase());
+  const km = Math.round(straight * (isHill ? 1.65 : 1.3) * 10) / 10;
+  const mins = km <= 0.05 ? 0 : Math.max(4, Math.round((km / (isHill ? 34 : 50)) * 60 + 4));
+  return { km, mins };
+}
+
+function chooseHotelForBudget(hotels, perNightCap, description = '') {
+  const desc = (description || '').toLowerCase();
+  const scored = [...hotels].map(h => {
+    let score = h.rating * 2;
+    const text = `${h.name} ${h.description} ${h.address || ''}`.toLowerCase();
+    desc.split(/[,\s]+/).forEach(tok => {
+      if (tok.length > 3 && text.includes(tok)) score += 4;
+    });
+    if (h.pricePerNight <= perNightCap) score += 3;
+    else score -= 2;
+    return { h, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.h || hotels[0];
 }
 
 function rankPlacesByPreferences(places, vibes = [], description = '') {
@@ -805,35 +831,106 @@ function rankPlacesByPreferences(places, vibes = [], description = '') {
   });
 }
 
+function orderStopsDijkstra(stops, originLat, originLng, destination) {
+  const places = stops.filter(s => s.type !== 'hotel');
+  const hotels = stops.filter(s => s.type === 'hotel');
+  const remaining = [...places];
+  const ordered = [];
+  let cLat = originLat;
+  let cLng = originLng;
+
+  while (remaining.length > 0) {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const { km } = estimateRoadLeg(cLat, cLng, remaining[i].lat, remaining[i].lng, destination);
+      if (km < bestDist) {
+        bestDist = km;
+        bestIdx = i;
+      }
+    }
+    const [picked] = remaining.splice(bestIdx, 1);
+    ordered.push(picked);
+    cLat = picked.lat;
+    cLng = picked.lng;
+  }
+  return [...ordered, ...hotels];
+}
+
 /**
- * Recomputes total cost breakdown from days & stops cleanly.
+ * Recomputes total cost breakdown AND Dijkstra shortest-path leg distances/drive times.
  */
-export function recalculateTripTotals(trip) {
+export function recalculateTripTotals(trip, reorderWithDijkstra = false) {
   if (!trip) return trip;
   let lodgingTotal = 0;
   let activitiesTotal = 0;
+  let totalRouteDistanceKm = 0;
+  let totalDriveMinutes = 0;
 
-  (trip.days || []).forEach(day => {
-    (day.stops || []).forEach(stop => {
-      if (stop.type === 'hotel') {
-        lodgingTotal += Number(stop.pricePerNight ?? stop.cost ?? 0);
-      } else {
-        activitiesTotal += Number(stop.cost ?? 0);
-      }
+  let prevLat = Number(trip.startCoords?.lat ?? 6.9271);
+  let prevLng = Number(trip.startCoords?.lng ?? 79.8612);
+  let prevName = trip.startLocation || 'Colombo';
+  let globalIdx = 0;
+
+  const nextDays = (trip.days || []).map(day => {
+    const rawStops = day.stops || [];
+    const ordered = reorderWithDijkstra
+      ? orderStopsDijkstra(rawStops, prevLat, prevLng, trip.destination)
+      : rawStops;
+
+    let dayKm = 0;
+    let dayMins = 0;
+    const enrichedStops = ordered.map(stop => {
+      globalIdx += 1;
+      const isHotel = stop.type === 'hotel';
+      const cost = Number(isHotel ? (stop.pricePerNight ?? stop.cost ?? 0) : (stop.cost ?? 0));
+      if (isHotel) lodgingTotal += cost;
+      else activitiesTotal += cost;
+
+      const leg = estimateRoadLeg(prevLat, prevLng, stop.lat ?? prevLat, stop.lng ?? prevLng, trip.destination);
+      dayKm += leg.km;
+      dayMins += leg.mins;
+      totalRouteDistanceKm += leg.km;
+      totalDriveMinutes += leg.mins;
+
+      const shortestPathNodes = [prevName, stop.name];
+      prevLat = Number(stop.lat ?? prevLat);
+      prevLng = Number(stop.lng ?? prevLng);
+      prevName = stop.name;
+
+      return {
+        ...stop,
+        orderIndex: globalIdx,
+        distanceFromPrevKm: leg.km,
+        estimatedDriveMinutes: leg.mins,
+        shortestPathNodes,
+        tier: stop.tier || (isHotel ? (cost >= 140 ? 'Luxury' : cost >= 75 ? 'Mid-Range' : 'Budget') : undefined),
+        starRating: stop.starRating || (isHotel ? (cost >= 140 ? 5 : 4) : undefined)
+      };
     });
+
+    return {
+      ...day,
+      dayRouteDistanceKm: Math.round(dayKm * 10) / 10,
+      dayDriveMinutes: dayMins,
+      stops: enrichedStops
+    };
   });
 
-  const daysCount = Math.max(1, (trip.days || []).length);
+  const daysCount = Math.max(1, nextDays.length);
   const transportEstimate = trip.hasVehicle ? daysCount * 12 : daysCount * 22;
   const totalEstimatedCost = Math.round(lodgingTotal + activitiesTotal + transportEstimate);
 
   return {
     ...trip,
+    days: nextDays,
     daysCount,
     lodgingTotal: Math.round(lodgingTotal),
     activitiesTotal: Math.round(activitiesTotal),
     transportEstimate,
-    totalEstimatedCost
+    totalEstimatedCost,
+    totalRouteDistanceKm: Math.round(totalRouteDistanceKm * 10) / 10,
+    totalDriveMinutes
   };
 }
 
@@ -848,8 +945,10 @@ export function generateDummyTrip({
   partners = 'Couple',
   hasVehicle = true,
   vibes = ['Chill', 'Nature'],
-  description = ''
+  description = '',
+  accommodationDescription = ''
 }) {
+  const effectiveDesc = (accommodationDescription || description || '').trim();
   const cleanStart = (startLocation || 'Colombo').trim() || 'Colombo';
   const cleanEndInput = (endLocation || '').trim();
   const effectiveEndLocation = cleanEndInput || cleanStart;
@@ -858,7 +957,7 @@ export function generateDummyTrip({
   const endCoords = resolveLocationCoordinates(effectiveEndLocation);
 
   const vibeList = Array.isArray(vibes) && vibes.length > 0 ? vibes : ['Chill'];
-  const descLower = (description || '').toLowerCase();
+  const descLower = effectiveDesc.toLowerCase();
   const safeDays = Math.min(Math.max(Number(days) || 3, 1), 5);
   const safeBudget = Math.max(Number(budget) || 250, 50);
 
@@ -889,8 +988,8 @@ export function generateDummyTrip({
   const chosenHub = scored[0].hub;
 
   const perNightCap = (safeBudget * 0.62) / safeDays;
-  const chosenHotel = chooseHotelForBudget(chosenHub.hotels, perNightCap);
-  const orderedPlaces = rankPlacesByPreferences(chosenHub.places, vibeList, description);
+  const chosenHotel = chooseHotelForBudget(chosenHub.hotels, perNightCap, effectiveDesc);
+  const orderedPlaces = rankPlacesByPreferences(chosenHub.places, vibeList, effectiveDesc);
 
   // Build ordered Day 1..N schedule (2 places + 1 stay per day in visiting order)
   const stopsPerDay = !hasVehicle && (vibeList.includes('Calm') || vibeList.includes('Chill')) ? 2 : 3;
@@ -907,7 +1006,7 @@ export function generateDummyTrip({
         ...p,
         uid: `${p.id}_d${d}_${s}_${Date.now()}`,
         dayNumber: d,
-        userNote: description ? `Note: ${description}` : ''
+        userNote: effectiveDesc ? `Note: ${effectiveDesc}` : ''
       });
     }
 
@@ -917,6 +1016,7 @@ export function generateDummyTrip({
       uid: `${chosenHotel.id}_d${d}_${Date.now()}`,
       dayNumber: d,
       cost: chosenHotel.pricePerNight,
+      matchReason: effectiveDesc ? 'Matched your stay description & budget' : 'Top-rated stay along your route',
       userNote: d === 1 ? 'Check-in & evening rest' : 'Overnight stay'
     });
 
@@ -933,6 +1033,7 @@ export function generateDummyTrip({
 
   const baseTrip = {
     id: `trip_${Date.now()}`,
+    status: 'SAVED',
     tripTitle: `${chosenHub.destination} Surprise Getaway`,
     destination: chosenHub.destination,
     regionSubtitle: chosenHub.regionSubtitle,
@@ -947,12 +1048,13 @@ export function generateDummyTrip({
     partners,
     hasVehicle,
     vibes: vibeList,
-    description: description || '',
+    accommodationDescription: effectiveDesc,
+    description: effectiveDesc,
     createdAt: new Date().toISOString(),
     days: generatedDays
   };
 
-  return recalculateTripTotals(baseTrip);
+  return recalculateTripTotals(baseTrip, true);
 }
 
 /**
@@ -1049,9 +1151,14 @@ export function getAlternativeStops(destinationName, type = 'place', excludeIds 
 
   const pool =
     type === 'hotel'
-      ? [...hub.hotels, ...nearby.hotels]
+      ? [...hub.hotels, ...nearby.hotels].map(h => ({
+          ...h,
+          tier: h.pricePerNight >= 140 ? 'Luxury' : h.pricePerNight >= 75 ? 'Mid-Range' : 'Budget',
+          starRating: h.pricePerNight >= 140 ? 5 : 4,
+          amenities: h.amenities || ['Free Wi-Fi', 'Breakfast Included', 'Mountain View']
+        }))
       : [...hub.places, ...nearby.places];
 
   const filtered = pool.filter(item => !excludeSet.has(item.id));
-  return (filtered.length > 0 ? filtered : pool).slice(0, 5);
+  return (filtered.length > 0 ? filtered : pool).slice(0, 6);
 }

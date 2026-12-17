@@ -56,24 +56,37 @@ public class BookingController {
 
     @GetMapping("/hotel/{hotelId}")
     @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
-    public Map<String, Object> hotelBookings(@PathVariable Long hotelId) {
-        return Map.of("success", true, "data", bookingService.hotelBookings(hotelId));
+    public Map<String, Object> hotelBookings(
+            @PathVariable Long hotelId,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return Map.of("success", true, "data", bookingService.hotelBookings(hotelId, principal));
     }
 
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
-    public Map<String, Object> updateStatus(@PathVariable Long id, @RequestBody Map<String, Object> req) {
-        return bookingService.updateStatus(id, String.valueOf(req.getOrDefault("status", "confirmed")));
+    public Map<String, Object> updateStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return bookingService.updateStatus(id, String.valueOf(req.getOrDefault("status", "confirmed")), principal);
     }
 
     @GetMapping("/{id}")
-    public Map<String, Object> getBooking(@PathVariable Long id) {
-        return Map.of("success", true, "data", bookingService.getById(id));
+    public Map<String, Object> getBooking(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return Map.of("success", true, "data", bookingService.getById(id, principal));
     }
 
     @DeleteMapping("/{id}")
-    public Map<String, Object> deleteBooking(@PathVariable Long id) {
-        bookingService.cancelAndDelete(id);
+    public Map<String, Object> deleteBooking(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        bookingService.cancelAndDelete(id, principal);
         return Map.of("success", true, "message", "Booking cancelled and deleted");
     }
 }

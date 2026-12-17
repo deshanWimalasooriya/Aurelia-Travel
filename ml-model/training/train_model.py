@@ -1,4 +1,4 @@
-"""Trains and evaluates the trip ranker model (LightGBM preferred, HistGradientBoosting fallback)."""
+"""Trains and evaluates the LightGBM trip & hotel ranker model (trip_ranker.joblib)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def train_and_save() -> Path:
         from lightgbm import LGBMRegressor
 
         model = LGBMRegressor(
-            n_estimators=160,
+            n_estimators=180,
             learning_rate=0.06,
             max_depth=6,
             num_leaves=31,
@@ -41,7 +41,7 @@ def train_and_save() -> Path:
         from sklearn.ensemble import HistGradientBoostingRegressor
 
         model = HistGradientBoostingRegressor(
-            max_iter=160,
+            max_iter=180,
             learning_rate=0.06,
             max_depth=6,
             random_state=42,

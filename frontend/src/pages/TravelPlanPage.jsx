@@ -543,15 +543,15 @@ const TravelPlanPage = () => {
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, height: 0, paddingTop: 0, paddingBottom: 0 }}
-            className="bg-gradient-to-r from-blue-600/10 via-indigo-600/10 to-emerald-500/10 dark:from-blue-950/60 dark:via-indigo-950/60 dark:to-emerald-950/50 border-b border-blue-200/70 dark:border-blue-800/60 px-6 py-2.5 flex items-center justify-between gap-3 z-30 backdrop-blur-md"
+            className="bg-blue-50/90 dark:bg-blue-950/50 border-b border-blue-200/70 dark:border-blue-800/60 px-6 py-2.5 flex items-center justify-between gap-3 z-30 backdrop-blur-md"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+              <div className="w-7 h-7 rounded-xl bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
                 <Sparkles size={14} />
               </div>
               <div className="min-w-0 text-xs">
-                <span className="inline-flex items-center gap-1 font-black uppercase tracking-wider text-blue-700 dark:text-blue-300 mr-2">
-                  Surprise Reveal: {revealedDestination}
+                <span className="inline-flex items-center gap-1 font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300 mr-2">
+                  Recommended Destination: {revealedDestination}
                 </span>
                 <span className="text-slate-700 dark:text-slate-200 font-medium">
                   {surpriseReason}

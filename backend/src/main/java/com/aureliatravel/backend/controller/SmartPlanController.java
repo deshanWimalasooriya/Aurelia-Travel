@@ -1,6 +1,8 @@
 package com.aureliatravel.backend.controller;
 
+import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.SmartPlanService;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -19,13 +21,19 @@ public class SmartPlanController {
     }
 
     @PostMapping("/generate")
-    public Map<String, Object> generate(@RequestBody Map<String, Object> req) {
-        return smartPlanService.generatePlan(req);
+    public Map<String, Object> generate(
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return smartPlanService.generatePlan(req, principal);
     }
 
     @PostMapping("/extend")
-    public Map<String, Object> extend(@RequestBody Map<String, Object> req) {
-        return smartPlanService.extendPlan(req);
+    public Map<String, Object> extend(
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return smartPlanService.extendPlan(req, principal);
     }
 
     @GetMapping("/alternatives")

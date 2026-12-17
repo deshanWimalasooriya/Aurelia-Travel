@@ -249,19 +249,19 @@ export default function Auth(){
         <div className="auth-visual-side">
             <div className="visual-overlay">
                 <div className="brand-header">
-                    <span className="visual-tag">INTELLIGENT CONCIERGE</span>
+                    <span className="visual-tag">CURATED SRI LANKA TRAVEL</span>
                 </div>
                 
                 <div className="visual-text-content">
                     <h1 className="visual-heading">
-                        {mode === 'login' && "Orchestrating your next escape."}
-                        {mode === 'register' && "Redefining the art of travel."}
-                        {mode === 'forgot' && "Regain your access."}
+                        {mode === 'login' && "A calmer way to see Sri Lanka."}
+                        {mode === 'register' && "Handpicked stays across the island."}
+                        {mode === 'forgot' && "Restore your account access."}
                     </h1>
                     <p className="visual-subtext">
-                        {mode === 'login' && "Welcome back. Access your curated itineraries and recover your most valuable asset: your time."}
-                        {mode === 'register' && "Join an elite community of travelers using AI to curate exceptional, logistics-free experiences."}
-                        {mode === 'forgot' && "Securely reset your password and get back to planning your next journey."}
+                        {mode === 'login' && "Welcome back. Access your saved Sri Lankan villas, coastal routes, and live trip companion."}
+                        {mode === 'register' && "Create an account to save custom itineraries, bookmark boutique stays, and track journeys."}
+                        {mode === 'forgot' && "Reset your password securely and continue planning your stay."}
                     </p>
                 </div>
             </div>

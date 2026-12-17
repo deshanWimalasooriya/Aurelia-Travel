@@ -95,7 +95,7 @@ function createEndPinIcon() {
 }
 
 function createHotelPinIcon(dayNumber, isFocused = false) {
-  const ring = isFocused ? '0 0 0 6px rgba(124, 58, 237, 0.35), ' : '';
+  const ring = isFocused ? '0 0 0 6px rgba(37, 99, 235, 0.3), ' : '';
   return L.divIcon({
     className: 'aurelia-hotel-div-icon',
     html: `
@@ -103,15 +103,15 @@ function createHotelPinIcon(dayNumber, isFocused = false) {
         display: inline-flex;
         align-items: center;
         gap: 5px;
-        background: linear-gradient(135deg, #6366f1 0%, #7c3aed 100%);
+        background: #2563eb;
         color: #ffffff;
         padding: 5px 10px;
         border-radius: 9999px;
         border: 2.5px solid #ffffff;
-        box-shadow: ${ring}0 8px 18px rgba(99, 102, 241, 0.45);
+        box-shadow: ${ring}0 6px 14px rgba(37, 99, 235, 0.35);
         font-family: ui-sans-serif, system-ui, sans-serif;
         font-size: 11px;
-        font-weight: 800;
+        font-weight: 700;
         white-space: nowrap;
         transform: translate(-50%, -50%) scale(${isFocused ? 1.12 : 1});
         transition: transform 0.2s ease;
@@ -314,8 +314,8 @@ export default function SurpriseTripMap({
           <Polyline
             positions={polylinePositions}
             pathOptions={{
-              color: '#4f46e5',
-              weight: 4,
+              color: '#2563eb',
+              weight: 3.5,
               opacity: 0.85,
               dashArray: '8 8'
             }}
@@ -388,8 +388,8 @@ export default function SurpriseTripMap({
                         className="w-full h-full object-cover"
                       />
                       <span
-                        className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md text-[10px] font-black uppercase text-white shadow-sm ${
-                          isHotel ? 'bg-indigo-600' : 'bg-orange-500'
+                        className={`absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold uppercase text-white shadow-sm ${
+                          isHotel ? 'bg-blue-600' : 'bg-slate-900'
                         }`}
                       >
                         {isHotel ? `Day ${stop.dayNumber} Stay` : `Stop #${stop.visitSequence} • Day ${stop.dayNumber}`}
@@ -458,7 +458,7 @@ export default function SurpriseTripMap({
             <span>Place</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-5 h-5 rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shadow-2xs">
+            <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-2xs">
               <BedDouble size={11} />
             </span>
             <span>Hotel</span>
@@ -470,7 +470,7 @@ export default function SurpriseTripMap({
             </div>
           )}
           <div className="flex items-center gap-1.5">
-            <span className="w-5 border-t-2 border-dashed border-indigo-600 inline-block" />
+            <span className="w-5 border-t-2 border-dashed border-blue-600 inline-block" />
             <span>Route</span>
           </div>
         </div>

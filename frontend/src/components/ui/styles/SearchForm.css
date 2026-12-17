@@ -1,206 +1,208 @@
-/* Container */
+/* Refined pill search bar matching boutique hospitality aesthetic */
 .search-form-container {
-    display: flex;
-    align-items: center;
-    background: var(--color-surface);
-    padding: 8px;
-    border-radius: 50px; /* Fully rounded pill shape */
-    box-shadow: 0 10px 40px rgba(0,0,0,0.12); /* Soft shadow */
-    border: 1px solid var(--border-subtle);
-    max-width: 1000px; /* Wider container */
-    margin: 0 auto;
-    gap: 5px;
-    position: relative;
-    transition: transform 0.2s;
+  display: flex;
+  align-items: center;
+  background: var(--color-surface);
+  padding: 8px 10px 8px 20px;
+  border-radius: 9999px;
+  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(226, 232, 240, 0.85);
+  max-width: 980px;
+  width: 100%;
+  margin: 0 auto;
+  gap: 6px;
+  position: relative;
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
 }
 
-.search-form-container:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 15px 45px rgba(0,0,0,0.15);
+[data-theme='dark'] .search-form-container {
+  box-shadow: 0 20px 45px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(51, 65, 85, 0.85);
 }
 
-/* Common Group Styles */
+.search-form-container:focus-within {
+  box-shadow: 0 22px 48px -12px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(148, 163, 184, 0.7);
+}
+
 .search-group {
-    padding: 8px 16px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    position: relative;
-    border-radius: 30px;
-    transition: background 0.2s;
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative;
+  border-radius: 28px;
+  transition: background-color 0.2s ease;
 }
 
 .search-group:hover {
-    background-color: var(--color-background); /* Subtle hover on sections */
+  background-color: rgba(148, 163, 184, 0.08);
 }
 
 .search-group label {
   display: flex;
   align-items: center;
-  gap: 6px; /* Space between Icon and Label Text */
-  font-size: 0.65rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: var(--text-main);
-  margin-bottom: 6px;
-  /* Removed margin-left since icon is now part of the label flow */
-  margin-left: 0; 
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  cursor: pointer;
 }
 
-/* Style for the new label icons */
 .label-icon {
   color: var(--text-muted);
-  margin-bottom: 1px; /* Optical alignment */
-  transition: color 0.3s ease;
+  flex-shrink: 0;
 }
 
-/* Highlight icon when group is focused */
 .search-group:focus-within .label-icon {
-  color: var(--primary-color);
+  color: #1e3a8a;
 }
 
-/* Update these specific classes in your CSS */
+[data-theme='dark'] .search-group:focus-within .label-icon {
+  color: #93c5fd;
+}
 
 .input-wrapper {
   display: flex;
+  align-items: center;
   width: 100%;
 }
 
-.search-icon {
-    flex-shrink: 0;          /* CRITICAL: Prevents the icon from getting crushed/hidden */
-    margin-right: 12px;      /* Adds the physical gap between Icon and Text */
-    z-index: 2;              /* Ensures icon stays on top visually if needed */
-}
-
 .input-wrapper input {
-    flex-grow: 1;            /* Tells input to take the REST of the space, not ALL of it */
-    min-width: 0;            /* Prevents input from forcing the container too wide */
-    background: transparent; /* Ensures it doesn't cover the background */
-    border: none;            /* Removes default borders */
-    outline: none;   
-    padding-left: 0;        /* Removes focus outline */
-    color: var(--text-main);
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
 }
 
 .input-wrapper input::placeholder {
-    color: var(--text-muted);
-    font-weight: 400;
+  color: var(--text-muted);
+  font-weight: 400;
 }
 
-/* Specific Sizes */
 .destination-group {
-    flex-grow: 2; /* Takes up 2x space compared to others */
-    min-width: 250px;
+  flex: 1.6;
+  min-width: 210px;
 }
 
 .date-group {
-    flex-grow: 1;
+  flex: 1;
+  min-width: 150px;
+}
+
+.date-input-field {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-main);
+  color-scheme: light;
+}
+
+[data-theme='dark'] .date-input-field {
+  color-scheme: dark;
 }
 
 .guest-group {
-    width: 110px; /* Fixed width for small number inputs */
+  width: 96px;
+  flex-shrink: 0;
 }
 
 .guest-input {
-    width: 100%;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Divider Lines */
 .divider-vertical {
-    width: 1px;
-    height: 30px;
-    background-color: var(--border-subtle);
+  width: 1px;
+  height: 32px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
 }
 
-/* Search Button */
+/* Ocean Blue Editorial CTA */
 .search-submit-btn {
-    background: #3b82f6; /* Aurelia Blue */
-    color: white;
-    border: none;
-    height: 56px;
-    padding: 0 32px;
-    border-radius: 40px;
-    font-size: 1rem;
-    font-weight: 600;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: 8px;
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    min-width: 140px; /* Prevent shrinking */
-    justify-content: center;
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  height: 50px;
+  padding: 0 26px;
+  border-radius: 9999px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-left: 4px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
 }
 
 .search-submit-btn:hover {
-    background: #2563eb;
-    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+  background: #1d4ed8;
+  box-shadow: 0 6px 16px -4px rgba(37, 99, 235, 0.35);
 }
 
-/* Animation: Scale down slightly when clicking */
+[data-theme='dark'] .search-submit-btn {
+  background: #3b82f6;
+}
+
+[data-theme='dark'] .search-submit-btn:hover {
+  background: #2563eb;
+}
+
 .search-submit-btn:active {
-    transform: scale(0.96);
+  transform: scale(0.97);
 }
 
-/* Loading State Animation */
 .search-submit-btn.loading {
-    background: #1d4ed8;
-    cursor: not-allowed;
-    width: 56px; /* Shrink to circle */
-    min-width: 56px;
-    padding: 0;
-    border-radius: 50%;
-}
-
-.search-submit-btn.loading span {
-    display: none; /* Hide text */
+  cursor: not-allowed;
+  width: 50px;
+  padding: 0;
 }
 
 .animate-spin {
-    animation: spin 1s linear infinite;
+  animation: spin 1s linear infinite;
 }
 
 @keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
-/* Responsive */
-@media (max-width: 850px) {
-    .search-form-container {
-        flex-direction: column;
-        border-radius: 20px;
-        align-items: stretch;
-        padding: 16px;
-        gap: 12px;
-    }
-    
-    .divider-vertical { display: none; }
-    
-    .destination-group, .date-group, .guest-group {
-        width: 100%;
-    }
-    
-    .search-submit-btn {
-        width: 100%;
-        margin-left: 0;
-        border-radius: 12px;
-    }
-}
+@media (max-width: 900px) {
+  .search-form-container {
+    flex-direction: column;
+    border-radius: 24px;
+    align-items: stretch;
+    padding: 14px;
+    gap: 8px;
+  }
 
-/* Update date-group to share space equally */
-.date-group {
-    flex-grow: 1;
-    min-width: 130px; /* Ensure check-in/out text fits */
-}
+  .divider-vertical {
+    display: none;
+  }
 
-/* Ensure the date input text is readable */
-.date-input-field {
-    font-size: 0.85rem; /* Slightly smaller to fit long dates */
-    text-transform: uppercase;
-    font-weight: 600;
-    color: var(--text-main);
-}
+  .destination-group,
+  .date-group,
+  .guest-group {
+    width: 100%;
+    min-width: 0;
+  }
 
-/* Rest of the CSS remains the same from the previous response... */
+  .search-submit-btn {
+    width: 100%;
+    margin-left: 0;
+    border-radius: 14px;
+  }
+}

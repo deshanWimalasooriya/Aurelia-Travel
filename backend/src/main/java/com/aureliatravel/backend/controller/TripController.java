@@ -30,6 +30,67 @@ public class TripController {
         return tripService.getMyTrips(principal);
     }
 
+    @GetMapping("/me")
+    public Map<String, Object> getTripsByStatus(
+            @RequestParam(required = false) String status,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.getTripsByStatus(principal, status);
+    }
+
+    @PatchMapping("/{id}/rename")
+    public Map<String, Object> renameTrip(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        String title = req.get("title") != null ? String.valueOf(req.get("title")) : "";
+        return tripService.renameTrip(id, title, principal);
+    }
+
+    @PostMapping("/{id}/reuse")
+    public Map<String, Object> reuseTrip(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.reuseTrip(id, req, principal);
+    }
+
+    @PostMapping("/{id}/start")
+    public Map<String, Object> startTrip(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.startTrip(id, principal);
+    }
+
+    @PostMapping("/{id}/complete")
+    public Map<String, Object> completeTrip(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.completeTrip(id, principal);
+    }
+
+    @PatchMapping("/{id}/location")
+    public Map<String, Object> updateLocation(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.updateLiveLocation(id, req, principal);
+    }
+
+    @PutMapping("/{id}/customize")
+    public Map<String, Object> customizeTrip(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.customizeTrip(id, req, principal);
+    }
+
     @DeleteMapping("/{id}")
     public Map<String, Object> deleteTrip(
             @PathVariable Long id,

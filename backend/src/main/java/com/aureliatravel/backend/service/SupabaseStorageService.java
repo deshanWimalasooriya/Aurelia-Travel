@@ -8,7 +8,9 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -16,6 +18,14 @@ import java.util.UUID;
  */
 @Service
 public class SupabaseStorageService {
+
+    private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
+    private static final Set<String> ALLOWED_MIME_TYPES = Set.of(
+            "image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif"
+    );
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            ".jpg", ".jpeg", ".png", ".webp", ".avif"
+    );
 
     private final RestClient restClient;
     private final String supabaseUrl;
@@ -35,7 +45,30 @@ public class SupabaseStorageService {
     }
 
     public Map<String, Object> uploadMedia(MultipartFile file, String folder) throws IOException {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Uploaded file cannot be empty");
+        }
+        if (file.getSize() > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException("Image exceeds maximum allowed size of 5 MB");
+        }
+
         String original = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.jpg";
+        int dotIdx = original.lastIndexOf('.');
+        String extension = dotIdx >= 0 ? original.substring(dotIdx).toLowerCase(Locale.ROOT) : "";
+        if (!ALLOWED_EXTENSIONS.contains(extension)) {
+            throw new IllegalArgumentException(
+                    "Unsupported file extension '" + extension + "'. Allowed image formats: jpg, jpeg, png, webp, avif"
+            );
+        }
+
+        String rawMime = file.getContentType();
+        String normalizedMime = rawMime == null ? "" : rawMime.split(";")[0].trim().toLowerCase(Locale.ROOT);
+        if (!ALLOWED_MIME_TYPES.contains(normalizedMime)) {
+            throw new IllegalArgumentException(
+                    "Unsupported image MIME type '" + rawMime + "'. SVG, HTML, and script uploads are rejected"
+            );
+        }
+
         String safeName = original.replaceAll("[^a-zA-Z0-9._-]", "_");
         String prefix = (folder == null || folder.isBlank()) ? "general" : folder.replaceAll("[^a-zA-Z0-9/_-]", "");
         String objectPath = prefix + "/" + UUID.randomUUID() + "-" + safeName;

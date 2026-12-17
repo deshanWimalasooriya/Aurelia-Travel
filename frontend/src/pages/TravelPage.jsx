@@ -2,14 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
-  Sparkles, Compass, Search, Route, CheckCircle2, ChevronUp, ChevronDown
+  Compass, Search, Route, CheckCircle2, ChevronUp, ChevronDown
 } from 'lucide-react';
 
 import TripPlannerPanel from '../components/smart-plan/TripPlannerPanel';
 import SurpriseTripMap from '../components/smart-plan/SurpriseTripMap';
 import SkeletonCard from '../components/ui/SkeletonCard';
 import { generateDummyTrip } from '../data/dummySurpriseTrips';
-import { smartPlanAPI, tripAPI } from '../services/api';
+import { smartPlanAPI, tripAPI, profileAPI } from '../services/api';
 import { normalizeServerTripToUi, serializeUiTripForBackend } from '../utils/tripMapper';
 import './styles/travelPage.css';
 
@@ -26,7 +26,20 @@ export default function TravelPage() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [loadingStepIndex, setLoadingStepIndex] = useState(0);
   const [mobilePanelOpen, setMobilePanelOpen] = useState(true);
+  const [learnedProfile, setLearnedProfile] = useState(null);
   const timerRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    profileAPI.getPreferences()
+      .then((res) => {
+        if (active && res?.data?.data) {
+          setLearnedProfile(res.data.data);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   // Cycle loading steps smoothly during the 2.5s generation animation
   useEffect(() => {
@@ -65,7 +78,9 @@ export default function TravelPage() {
         partners: prefs.partners,
         hasVehicle: prefs.hasVehicle,
         vibes: prefs.vibes,
-        description: prefs.description,
+        accommodationDescription: prefs.accommodationDescription || prefs.description || '',
+        description: prefs.description || prefs.accommodationDescription || '',
+        ignorePersonalization: Boolean(prefs.ignorePersonalization),
         isSurprise: true,
       });
 
@@ -98,12 +113,10 @@ export default function TravelPage() {
 
   // Confirm & persist trip to localStorage (+ Spring Boot /api/trips/save & ML feedback when authenticated)
   const handleConfirmTrip = async (tripToConfirm) => {
-    const activeTrip = tripToConfirm || generatedTrip;
+    let activeTrip = tripToConfirm || generatedTrip;
     if (!activeTrip) return;
 
     try {
-      localStorage.setItem('aurelia_active_trip', JSON.stringify(activeTrip));
-      // Best-effort non-blocking feedback + save to Spring Boot
       tripAPI.sendFeedback({
         destinationCity: activeTrip.destination,
         itemType: 'TRIP',
@@ -111,7 +124,12 @@ export default function TravelPage() {
         rewardSignal: 1.0,
         contextSnapshot: { vibes: activeTrip.vibes, hasVehicle: activeTrip.hasVehicle, budget: activeTrip.budget },
       }).catch(() => {});
-      tripAPI.saveTrip(serializeUiTripForBackend(activeTrip)).catch(() => {});
+
+      const savedRes = await tripAPI.saveTrip(serializeUiTripForBackend(activeTrip)).catch(() => null);
+      if (savedRes?.data?.data) {
+        activeTrip = normalizeServerTripToUi(savedRes.data.data, activeTrip);
+      }
+      localStorage.setItem('aurelia_active_trip', JSON.stringify(activeTrip));
     } catch (err) {
       console.warn('Could not persist active trip:', err);
     }
@@ -139,7 +157,7 @@ export default function TravelPage() {
           onClick={() => setMobilePanelOpen(prev => !prev)}
           className="px-5 py-2.5 rounded-full bg-slate-900/95 dark:bg-blue-600 text-white text-xs font-bold shadow-2xl border border-white/20 flex items-center gap-2 cursor-pointer backdrop-blur-md"
         >
-          <Sparkles size={14} className="text-amber-300" />
+          <Compass size={14} strokeWidth={1.75} className="text-blue-300" />
           <span>{mobilePanelOpen ? 'View Map' : 'Open Trip Planner'}</span>
           {mobilePanelOpen ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
         </button>
@@ -155,6 +173,7 @@ export default function TravelPage() {
               mode="create"
               isGenerating={isGenerating}
               generatedTrip={generatedTrip}
+              learnedProfile={learnedProfile}
               onGenerate={handleGenerate}
               onConfirmTrip={handleConfirmTrip}
               onResetTrip={handleResetTrip}
@@ -182,19 +201,16 @@ export default function TravelPage() {
               transition={{ type: 'spring', damping: 25, stiffness: 300 }}
               className="w-full max-w-lg backdrop-blur-2xl bg-white/95 dark:bg-slate-900/95 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-6 md:p-8 shadow-2xl text-center space-y-6"
             >
-              <div className="relative w-20 h-20 mx-auto flex items-center justify-center">
-                <div className="absolute inset-0 rounded-full bg-blue-500/20 dark:bg-blue-500/30 animate-ping" />
-                <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/30">
-                  <Sparkles size={28} className="animate-spin" style={{ animationDuration: '5s' }} />
-                </div>
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                <Compass size={28} strokeWidth={1.75} className="animate-spin" style={{ animationDuration: '6s' }} />
               </div>
 
               <div>
-                <h3 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white">
-                  Crafting Your <span className="text-blue-600 dark:text-blue-400">Surprise Escape</span>
+                <h3 className="font-serif text-2xl font-semibold text-slate-900 dark:text-white">
+                  Curating Your Sri Lanka Itinerary
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Evaluating Sri Lanka’s boutique stays, scenic routes, and hidden stops.
+                  Evaluating boutique stays, local weather outlooks, and shortest-path island routes.
                 </p>
               </div>
 

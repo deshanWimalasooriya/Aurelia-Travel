@@ -25,6 +25,9 @@ public class SavedTrip {
     @Column(nullable = false)
     private String title;
 
+    @Column(nullable = false, length = 20)
+    private String status = "SAVED";
+
     @Column(name = "destination_city", nullable = false, length = 120)
     private String destinationCity;
 
@@ -65,9 +68,37 @@ public class SavedTrip {
     @Column(name = "surprise_reason", columnDefinition = "TEXT")
     private String surpriseReason;
 
+    @Column(name = "accommodation_description", columnDefinition = "TEXT")
+    private String accommodationDescription;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "itinerary_json", columnDefinition = "jsonb")
+    private Map<String, Object> itineraryJson;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "weather_summary", columnDefinition = "jsonb")
     private Map<String, Object> weatherSummary;
+
+    @Column(name = "started_at")
+    private Instant startedAt;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
+
+    @Column(name = "current_stop_index", nullable = false)
+    private Integer currentStopIndex = 0;
+
+    @Column(name = "last_known_lat")
+    private Double lastKnownLat;
+
+    @Column(name = "last_known_lng")
+    private Double lastKnownLng;
+
+    @Column(name = "last_location_updated_at")
+    private Instant lastLocationUpdatedAt;
+
+    @Column(name = "reused_from_trip_id")
+    private Long reusedFromTripId;
 
     @Column(name = "share_uuid", nullable = false, unique = true)
     private UUID shareUuid = UUID.randomUUID();
@@ -90,6 +121,8 @@ public class SavedTrip {
     public void setUserId(Long userId) { this.userId = userId; }
     public String getTitle() { return title; }
     public void setTitle(String title) { this.title = title; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
     public String getDestinationCity() { return destinationCity; }
     public void setDestinationCity(String destinationCity) { this.destinationCity = destinationCity; }
     public String getStartLocation() { return startLocation; }
@@ -116,11 +149,31 @@ public class SavedTrip {
     public void setVibe(String vibe) { this.vibe = vibe; }
     public String getSurpriseReason() { return surpriseReason; }
     public void setSurpriseReason(String surpriseReason) { this.surpriseReason = surpriseReason; }
+    public String getAccommodationDescription() { return accommodationDescription; }
+    public void setAccommodationDescription(String accommodationDescription) { this.accommodationDescription = accommodationDescription; }
+    public Map<String, Object> getItineraryJson() { return itineraryJson; }
+    public void setItineraryJson(Map<String, Object> itineraryJson) { this.itineraryJson = itineraryJson; }
     public Map<String, Object> getWeatherSummary() { return weatherSummary; }
     public void setWeatherSummary(Map<String, Object> weatherSummary) { this.weatherSummary = weatherSummary; }
+    public Instant getStartedAt() { return startedAt; }
+    public void setStartedAt(Instant startedAt) { this.startedAt = startedAt; }
+    public Instant getCompletedAt() { return completedAt; }
+    public void setCompletedAt(Instant completedAt) { this.completedAt = completedAt; }
+    public Integer getCurrentStopIndex() { return currentStopIndex; }
+    public void setCurrentStopIndex(Integer currentStopIndex) { this.currentStopIndex = currentStopIndex; }
+    public Double getLastKnownLat() { return lastKnownLat; }
+    public void setLastKnownLat(Double lastKnownLat) { this.lastKnownLat = lastKnownLat; }
+    public Double getLastKnownLng() { return lastKnownLng; }
+    public void setLastKnownLng(Double lastKnownLng) { this.lastKnownLng = lastKnownLng; }
+    public Instant getLastLocationUpdatedAt() { return lastLocationUpdatedAt; }
+    public void setLastLocationUpdatedAt(Instant lastLocationUpdatedAt) { this.lastLocationUpdatedAt = lastLocationUpdatedAt; }
+    public Long getReusedFromTripId() { return reusedFromTripId; }
+    public void setReusedFromTripId(Long reusedFromTripId) { this.reusedFromTripId = reusedFromTripId; }
     public UUID getShareUuid() { return shareUuid; }
     public void setShareUuid(UUID shareUuid) { this.shareUuid = shareUuid; }
     public Boolean getIsPublic() { return isPublic; }
     public void setIsPublic(Boolean aPublic) { isPublic = aPublic; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

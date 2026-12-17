@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import api from '../services/api'
+import api, { toArray } from '../services/api';
 import HotelCard from '../components/ui/HotelCard'
 import SkeletonCard from '../components/ui/SkeletonCard'
 import SearchForm from '../components/ui/SearchForm'
@@ -34,9 +34,9 @@ const HotelPage = () => {
           api.get('/hotels/newest')
         ]);
 
-        const allData = Array.isArray(allRes.data) ? allRes.data : (allRes.data.data || []);
-        const topData = Array.isArray(topRes.data) ? topRes.data : (topRes.data.data || []);
-        const newData = Array.isArray(newRes.data) ? newRes.data : (newRes.data.data || []);
+        const allData = toArray(allRes.data);
+        const topData = toArray(topRes.data);
+        const newData = toArray(newRes.data);
 
         setAllHotels(allData);
         setTopHotels(topData.slice(0, 5));
@@ -81,7 +81,7 @@ const HotelPage = () => {
   const filteredHotels = useMemo(() => {
     if (!allHotels) return [];
     const locationQuery = (searchParams.get('location') || '').toLowerCase().trim();
-    const searchQuery = (searchParams.get('q') || '').toLowerCase().trim();
+    const searchQuery = (searchParams.get('search') || searchParams.get('q') || '').toLowerCase().trim();
 
     return allHotels.filter(hotel => {
       const name = (hotel.name || '').toLowerCase();
@@ -112,8 +112,9 @@ const HotelPage = () => {
       <div className="modern-header">
         <div className="header-bg-overlay"></div>
         <div className="header-content-centered">
-          <h1>Find your sanctuary</h1>
-          <p>Discover luxury, comfort, and unparalleled experiences.</p>
+          <p className="hero-eyebrow">CURATED SRI LANKAN SANCTUARIES</p>
+          <h1>Stay somewhere unforgettable in Sri Lanka</h1>
+          <p className="hero-subtitle">Curated villas, tea-country estates, and coastal retreats across the island.</p>
           <div className="floating-search-bar">
             <SearchForm /> 
           </div>

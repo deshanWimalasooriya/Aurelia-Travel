@@ -9,5 +9,7 @@ import java.util.UUID;
 
 public interface SavedTripRepository extends JpaRepository<SavedTrip, Long> {
     List<SavedTrip> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<SavedTrip> findByUserIdOrderByUpdatedAtDesc(Long userId);
+    List<SavedTrip> findByUserIdAndStatusIgnoreCaseOrderByUpdatedAtDesc(Long userId, String status);
     Optional<SavedTrip> findByShareUuid(UUID shareUuid);
 }

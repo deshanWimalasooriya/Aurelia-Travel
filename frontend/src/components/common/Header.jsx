@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 // ✅ Imported MessageSquare for the new Reviews Tab
-import { Search, Heart, User, LogOut, Settings, LayoutDashboard, Building2, Menu, X, MessageSquare, Plane, Ticket, Sun, Moon } from 'lucide-react' 
+import { Search, Heart, User, LogOut, Settings, LayoutDashboard, Building2, Menu, X, MessageSquare, Plane, Ticket, Sun, Moon, Compass } from 'lucide-react' 
 import { useUser } from '../../context/userContext'
 import { useAuth } from '../../context/AuthContext'
 import { useNotifications } from '../../context/NotificationContext'
@@ -91,6 +91,9 @@ const Header = () => {
       <div className="header-container">
         {/* Brand Logo */}
         <Link to="/" className={`header-logo ${isAnimating ? 'shine-animate' : ''}`}>
+          <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 mr-2.5">
+            <Compass size={18} strokeWidth={1.75} />
+          </span>
           Aurelia<span>Travel</span>
         </Link>
 
@@ -106,8 +109,8 @@ const Header = () => {
         {/* Right Actions */}
         <div className="header-actions">
           
-          <Link to="/profile" state={{ view: 'saved_lists' }} className="header-icon wishlist-link">
-              <Heart size={24} color="var(--text-secondary)" />
+          <Link to="/profile" state={{ view: 'saved_lists' }} className="header-icon wishlist-link" title="Saved Stays">
+              <Heart size={20} strokeWidth={1.75} color="var(--text-secondary)" />
               {wishlist && wishlist.length > 0 && (
                 <span className="wishlist-badge">
                   {wishlist.length}
@@ -116,7 +119,7 @@ const Header = () => {
           </Link>
 
           <div className="header-action-btn theme-toggle-btn" onClick={toggleTheme} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Toggle Theme">
-            {theme === 'dark' ? <Sun size={24} color="var(--text-secondary)" /> : <Moon size={24} color="var(--text-secondary)" />}
+            {theme === 'dark' ? <Sun size={20} strokeWidth={1.75} color="var(--text-secondary)" /> : <Moon size={20} strokeWidth={1.75} color="var(--text-secondary)" />}
           </div>
 
           <div className="header-action-btn">

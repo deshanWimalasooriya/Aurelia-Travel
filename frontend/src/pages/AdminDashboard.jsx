@@ -1,4 +1,9 @@
 import { useState } from "react";
+import {
+  DollarSign, Building2, Calendar, KeyRound, LayoutDashboard,
+  Users, CheckSquare, IdCard, TrendingUp, Settings, Search,
+  Plus, BedDouble, UserPlus, Menu
+} from "lucide-react";
 import "./styles/AdminDashboard.css";
 
 /* ================= MOCK DATA ================= */
@@ -9,10 +14,10 @@ const ADMIN = {
 };
 
 const STATS = [
-  { title: "Total Revenue", value: "$124,500", trend: "+12%", type: "success", icon: "💰" },
-  { title: "Occupancy Rate", value: "84%", trend: "-2%", type: "warning", icon: "🏨" },
-  { title: "Active Bookings", value: "56", trend: "+6", type: "success", icon: "📅" },
-  { title: "Rooms Available", value: "8", trend: "Low", type: "danger", icon: "🔑" },
+  { title: "Total Revenue", value: "$124,500", trend: "+12%", type: "success", icon: DollarSign },
+  { title: "Occupancy Rate", value: "84%", trend: "-2%", type: "warning", icon: Building2 },
+  { title: "Active Bookings", value: "56", trend: "+6", type: "success", icon: Calendar },
+  { title: "Rooms Available", value: "8", trend: "Low", type: "danger", icon: KeyRound },
 ];
 
 const BOOKINGS = [
@@ -33,22 +38,22 @@ export default function AdminDashboard() {
       {/* SIDEBAR */}
       <aside className={`admin-sidebar ${sidebarOpen ? "" : "collapsed"}`}>
         <div className="sidebar-header">
-          <span className="logo">🏨</span>
-          <h2>LuxeAdmin</h2>
+          <span className="logo"><Building2 size={20} strokeWidth={1.75} /></span>
+          <h2>Aurelia Admin</h2>
         </div>
 
         <nav className="sidebar-nav">
-          <NavItem icon="📊" label="Dashboard" tab="dashboard" active={activeTab} set={setActiveTab} />
-          <NavItem icon="📅" label="Bookings" tab="bookings" active={activeTab} set={setActiveTab} />
-          <NavItem icon="🔑" label="Rooms" tab="rooms" active={activeTab} set={setActiveTab} />
-          <NavItem icon="👥" label="Guests" tab="guests" active={activeTab} set={setActiveTab} />
-          <NavItem icon="🧹" label="Housekeeping" tab="housekeeping" active={activeTab} set={setActiveTab} />
+          <NavItem icon={LayoutDashboard} label="Dashboard" tab="dashboard" active={activeTab} set={setActiveTab} />
+          <NavItem icon={Calendar} label="Bookings" tab="bookings" active={activeTab} set={setActiveTab} />
+          <NavItem icon={KeyRound} label="Rooms" tab="rooms" active={activeTab} set={setActiveTab} />
+          <NavItem icon={Users} label="Guests" tab="guests" active={activeTab} set={setActiveTab} />
+          <NavItem icon={CheckSquare} label="Housekeeping" tab="housekeeping" active={activeTab} set={setActiveTab} />
 
           {ADMIN.role === "SUPER_ADMIN" && (
             <>
-              <NavItem icon="🪪" label="Staff" tab="staff" active={activeTab} set={setActiveTab} />
-              <NavItem icon="📈" label="Reports" tab="reports" active={activeTab} set={setActiveTab} />
-              <NavItem icon="⚙️" label="Settings" tab="settings" active={activeTab} set={setActiveTab} />
+              <NavItem icon={IdCard} label="Staff" tab="staff" active={activeTab} set={setActiveTab} />
+              <NavItem icon={TrendingUp} label="Reports" tab="reports" active={activeTab} set={setActiveTab} />
+              <NavItem icon={Settings} label="Settings" tab="settings" active={activeTab} set={setActiveTab} />
             </>
           )}
         </nav>
@@ -59,10 +64,12 @@ export default function AdminDashboard() {
       {/* MAIN CONTENT */}
       <main className="main-content">
         <header className="top-bar">
-          <button className="toggle-btn" onClick={() => setSidebarOpen(!sidebarOpen)}>☰</button>
+          <button className="toggle-btn" onClick={() => setSidebarOpen(!sidebarOpen)}>
+            <Menu size={18} strokeWidth={1.75} />
+          </button>
 
           <div className="search-bar">
-            <span>🔍</span>
+            <span><Search size={15} strokeWidth={1.75} /></span>
             <input placeholder="Search bookings, guests, rooms..." />
           </div>
 
@@ -92,12 +99,12 @@ export default function AdminDashboard() {
 
 /* ================= SUB COMPONENTS ================= */
 
-const NavItem = ({ icon, label, tab, active, set }) => (
+const NavItem = ({ icon: Icon, label, tab, active, set }) => (
   <button
     className={`nav-item ${active === tab ? "active" : ""}`}
     onClick={() => set(tab)}
   >
-    <span>{icon}</span>
+    <span>{Icon ? <Icon size={16} strokeWidth={1.75} /> : null}</span>
     {label}
   </button>
 );
@@ -107,16 +114,19 @@ const Dashboard = () => (
     <h1>Dashboard Overview</h1>
 
     <div className="stats-grid">
-      {STATS.map((s, i) => (
-        <div key={i} className={`stat-card ${s.type}`}>
-          <div>
-            <p>{s.title}</p>
-            <h3>{s.value}</h3>
-            <span>{s.trend}</span>
+      {STATS.map((s, i) => {
+        const StatIcon = s.icon;
+        return (
+          <div key={i} className={`stat-card ${s.type}`}>
+            <div>
+              <p>{s.title}</p>
+              <h3>{s.value}</h3>
+              <span>{s.trend}</span>
+            </div>
+            <div className="icon"><StatIcon size={20} strokeWidth={1.75} /></div>
           </div>
-          <div className="icon">{s.icon}</div>
-        </div>
-      ))}
+        );
+      })}
     </div>
 
     <div className="dashboard-bottom">
@@ -151,10 +161,10 @@ const Dashboard = () => (
       <div className="card">
         <h3>Quick Actions</h3>
         <div className="actions">
-          <button>➕ New Booking</button>
-          <button>🛏 Add Room</button>
-          <button>🧹 Assign Cleaning</button>
-          <button>👤 Add Staff</button>
+          <button className="inline-flex items-center gap-2"><Plus size={14} strokeWidth={1.75} /> New Booking</button>
+          <button className="inline-flex items-center gap-2"><BedDouble size={14} strokeWidth={1.75} /> Add Room</button>
+          <button className="inline-flex items-center gap-2"><CheckSquare size={14} strokeWidth={1.75} /> Assign Cleaning</button>
+          <button className="inline-flex items-center gap-2"><UserPlus size={14} strokeWidth={1.75} /> Add Staff</button>
         </div>
       </div>
     </div>

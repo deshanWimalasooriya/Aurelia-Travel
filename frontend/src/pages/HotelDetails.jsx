@@ -41,6 +41,7 @@ const HotelDetails = () => {
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [roomQty, setRoomQty] = useState(1); 
   const [totalPrice, setTotalPrice] = useState(0);
+  const [bookingError, setBookingError] = useState('');
   
   // Booking Data
   const [dates, setDates] = useState({ checkIn: '', checkOut: '' });
@@ -75,7 +76,10 @@ const HotelDetails = () => {
         const reviewsData = Array.isArray(reviewRes.data.data) ? reviewRes.data.data : [];
         
         setHotel(hotelData);
-        setRooms(activeRooms); 
+        setRooms(activeRooms);
+        if (activeRooms.length > 0) {
+          setSelectedRoomId(prev => prev || activeRooms[0].id || activeRooms[0]._id);
+        }
         setReviews(reviewsData);
       } catch (err) {
         console.error("Fetch details error:", err);
@@ -91,9 +95,10 @@ const HotelDetails = () => {
     if (!start || !end) return 0;
     const startDate = new Date(start);
     const endDate = new Date(end);
-    const diffTime = Math.abs(endDate - startDate);
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
-    return diffDays > 0 ? diffDays : 0;
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime()) || endDate <= startDate) {
+      return 0;
+    }
+    return Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24));
   };
 
   const nightCount = calculateDays(dates.checkIn, dates.checkOut); 
@@ -156,25 +161,47 @@ const HotelDetails = () => {
   // Inside HotelDetails.js - Replace your existing handleReserve function
 
 const handleReserve = () => {
-    if (!selectedRoomId) { 
+    setBookingError('');
+    if (!selectedRoomId) {
         roomsRef.current?.scrollIntoView({ behavior: 'smooth' });
-        alert("Please select a room from the table below.");
-        return; 
+        setBookingError('Please select a room below before reserving your stay.');
+        return;
     }
-    if (!dates.checkIn || !dates.checkOut) { 
-        alert("Please select check-in and check-out dates."); 
-        return; 
+    if (!dates.checkIn || !dates.checkOut) {
+        setBookingError('Please select both check-in and check-out dates.');
+        return;
+    }
+    const todayIso = new Date().toISOString().split('T')[0];
+    if (dates.checkIn < todayIso) {
+        setBookingError('Check-in date cannot be in the past.');
+        return;
+    }
+    if (dates.checkOut <= dates.checkIn || nightCount <= 0) {
+        setBookingError('Check-out date must be after check-in.');
+        return;
+    }
+    if ((Number(roomQty) || 0) < 1) {
+        setBookingError('Please select at least 1 room.');
+        return;
     }
 
-    // Instead of calling the API, navigate to the confirmation page 
-    // and pass the selected booking details via React Router state
+    const selectedRoom = rooms.find(r => (r._id || r.id) === selectedRoomId);
+    if (!selectedRoom) {
+        setBookingError('Selected room could not be found. Please choose another room.');
+        return;
+    }
+
     navigate('/booking-confirmation', {
         state: {
             hotel,
-            room: rooms.find(r => (r._id || r.id) === selectedRoomId),
+            room: {
+                ...selectedRoom,
+                title: selectedRoom.title || selectedRoom.name || 'Standard Room',
+                hotel_id: selectedRoom.hotel_id || hotel?.id || hotel?._id,
+            },
             dates,
             guests,
-            roomQty,
+            roomQty: Math.max(1, Number(roomQty) || 1),
             totalPrice
         }
     });
@@ -206,7 +233,7 @@ const handleReserve = () => {
   if (cleanGalleryImages.length === 0) cleanGalleryImages = [DEFAULT_IMAGE];
 
   let layoutImages = [...cleanGalleryImages];
-  while(layoutImages.length < 4) { layoutImages.push(layoutImages[0] || DEFAULT_IMAGE); }
+  while(layoutImages.length < 5) { layoutImages.push(layoutImages[layoutImages.length % cleanGalleryImages.length] || DEFAULT_IMAGE); }
 
   const mapUrl = hotel.latitude && hotel.longitude 
     ? `https://maps.google.com/maps?q=${hotel.latitude},${hotel.longitude}&z=15&output=embed`
@@ -242,15 +269,16 @@ const handleReserve = () => {
             </div>
         </section>
 
-        {/* HERO: GALLERY + MAP */}
+        {/* HERO: EDITORIAL PHOTO GRID (1 Large + 4 Side Tiles) + MAP */}
         <section className="hero-split-section">
             <div className="gallery-container">
                 <div className="main-image" style={{backgroundImage: `url('${layoutImages[0]}')`}} onClick={() => setIsGalleryOpen(true)}></div>
                 <div className="sub-images">
                     <div className="sub-img" style={{backgroundImage: `url('${layoutImages[1]}')`}} onClick={() => setIsGalleryOpen(true)}></div>
                     <div className="sub-img" style={{backgroundImage: `url('${layoutImages[2]}')`}} onClick={() => setIsGalleryOpen(true)}></div>
-                    <div className="sub-img more-photos" style={{backgroundImage: `url('${layoutImages[3]}')`}} onClick={() => setIsGalleryOpen(true)}>
-                        <div className="view-more"><span>View Gallery</span></div>
+                    <div className="sub-img" style={{backgroundImage: `url('${layoutImages[3]}')`}} onClick={() => setIsGalleryOpen(true)}></div>
+                    <div className="sub-img more-photos" style={{backgroundImage: `url('${layoutImages[4]}')`}} onClick={() => setIsGalleryOpen(true)}>
+                        <div className="view-more"><span>View All Photos</span></div>
                     </div>
                 </div>
             </div>
@@ -374,12 +402,12 @@ const handleReserve = () => {
                                                     </div>
 
                                                     <div>
-                                                        <strong className="clickable-room-title" onClick={() => handleViewDetails(room)}>{room.title}</strong>
+                                                        <strong className="clickable-room-title" onClick={() => handleViewDetails(room)}>{room.title || room.name || 'Guest Suite'}</strong>
                                                         <div className="room-bed-text">{room.bed_type || 'Double Bed'}</div>
                                                     </div>
                                                 </div>
                                             </td>
-                                            <td><div className="capacity-cell"><Users size={16} /> x {room.capacity || 2}</div></td>
+                                            <td><div className="capacity-cell"><Users size={16} /> x {room.capacity || room.max_guests || 2}</div></td>
                                             <td>
                                                 <div className="features-cell">
                                                     <span className="feature"><Maximize size={14}/> {room.size_sqm || 30}m²</span>
@@ -530,8 +558,15 @@ const handleReserve = () => {
                             <option value="1">1 Adult</option><option value="2">2 Adults</option><option value="3">3 Adults</option><option value="4">4 Adults</option>
                         </select>
                     </div>
+
+                    {bookingError && (
+                        <div className="mb-3 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700" role="alert">
+                            <AlertCircle size={16} className="mt-0.5 shrink-0 text-rose-600" />
+                            <span>{bookingError}</span>
+                        </div>
+                    )}
                     
-                    <button className="book-btn" onClick={handleReserve}>{selectedRoomId ? 'Reserve Securely' : 'Check Availability'}</button>
+                    <button className="book-btn" onClick={handleReserve}>{selectedRoomId ? 'Reserve Stay' : 'Check Availability'}</button>
                     <p className="no-charge-text">You won't be charged yet</p>
                     
                     {totalPrice > 0 && (

@@ -112,6 +112,11 @@ export const userAPI = {
   upgradeToManager: () => api.put('/users/upgrade-to-manager', {}),
 };
 
+export const profileAPI = {
+  getPreferences: () => api.get('/profile/preferences'),
+  resetPreferences: () => api.delete('/profile/preferences'),
+};
+
 export const bookingAPI = {
   getMyBookings: () => api.get('/bookings/my-bookings'),
   createBooking: (data) => api.post('/bookings', data),
@@ -142,6 +147,13 @@ export const adminLocationAPI = {
 export const tripAPI = {
   saveTrip: (data) => api.post('/trips/save', data),
   getMyTrips: () => api.get('/trips/my-trips'),
+  getTripsByStatus: (status) => api.get('/trips/me', { params: status ? { status } : {} }),
+  renameTrip: (id, title) => api.patch(`/trips/${id}/rename`, { title }),
+  reuseTrip: (id, data = {}) => api.post(`/trips/${id}/reuse`, data),
+  startTrip: (id) => api.post(`/trips/${id}/start`),
+  completeTrip: (id) => api.post(`/trips/${id}/complete`),
+  updateLocation: (id, coords) => api.patch(`/trips/${id}/location`, coords),
+  customizeTrip: (id, data) => api.put(`/trips/${id}/customize`, data),
   deleteTrip: (id) => api.delete(`/trips/${id}`),
   getSharedTrip: (uuid) => api.get(`/trips/shared/${uuid}`),
   sendFeedback: (data) => api.post('/trips/feedback', data),

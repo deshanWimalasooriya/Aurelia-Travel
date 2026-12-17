@@ -1,19 +1,21 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useUser } from '../context/userContext';
 import { useWishlist } from '../context/WishlistContext';
-import api from '../services/api'; 
+import api, { tripAPI, profileAPI, toArray } from '../services/api';
+import { normalizeServerTripToUi } from '../utils/tripMapper';
 import { getUserDisplayName, getUserInitial } from '../utils/normalizeUser';
 import { motion, AnimatePresence } from 'framer-motion'; 
 import HotelCard from '../components/ui/HotelCard';
 
-import { useNavigate, Link, useLocation } from 'react-router-dom'; // <-- Add useLocation// <-- Added
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { 
   CreditCard, Wallet, Receipt, User, Shield, Users, 
   Sliders, Mail, Briefcase, Heart, MessageSquare, 
   HelpCircle, ShieldCheck, Scale, FileText, Home, 
   ChevronRight, Loader2, Camera, Check, Plus, Trash2, 
   AlertTriangle, Download, LogOut, CheckCircle2,
-  Calendar, MapPin, Clock, Star, X, BedDouble, Ticket, Building2, CornerDownRight, Eye, EyeOff // <-- New icons added
+  Calendar, MapPin, Clock, Star, X, BedDouble, Ticket, Building2, CornerDownRight, Eye, EyeOff,
+  Compass, Route, Play, RotateCcw, Sparkles, Edit3, Radio, Flag, RefreshCw
 } from 'lucide-react'; 
 import './styles/profile.css';
 import './styles/my-bookings.css'; // <-- Retained original CSS
@@ -88,6 +90,70 @@ export default function Profile() {
   const [customizationData, setCustomizationData] = useState({ currency: 'USD', language: 'EN' });
   const [emailPrefs, setEmailPrefs] = useState({ promos: true, bookings: true, account: true });
   const [savingPrefs, setSavingPrefs] = useState(false);
+
+  // My Trips & AI Behavioral Insights States
+  const [tripsData, setTripsData] = useState({ activeTrip: null, savedTrips: [], pastTrips: [] });
+  const [loadingTrips, setLoadingTrips] = useState(false);
+  const [tripTab, setTripTab] = useState('current');
+  const [renamingTripId, setRenamingTripId] = useState(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [learnedProfile, setLearnedProfile] = useState(null);
+  const [loadingAiProfile, setLoadingAiProfile] = useState(false);
+  const [resettingAiProfile, setResettingAiProfile] = useState(false);
+
+  const loadTripsAndInsights = useCallback(async () => {
+    setLoadingTrips(true);
+    setLoadingAiProfile(true);
+    let localActive = null;
+    try {
+      const rawLocal = localStorage.getItem('aurelia_active_trip');
+      if (rawLocal) localActive = JSON.parse(rawLocal);
+    } catch {
+      localActive = null;
+    }
+
+    try {
+      const [tripsRes, prefRes] = await Promise.allSettled([
+        tripAPI.getTripsByStatus(),
+        profileAPI.getPreferences()
+      ]);
+
+      if (tripsRes.status === 'fulfilled' && tripsRes.value?.data) {
+        const payload = tripsRes.value.data;
+        const activeFromServer = payload.activeTrip || null;
+        const fallbackLocalActive = !activeFromServer && localActive && String(localActive.status || '').toUpperCase() === 'ACTIVE'
+          ? localActive
+          : null;
+        setTripsData({
+          activeTrip: activeFromServer || fallbackLocalActive,
+          savedTrips: toArray(payload.savedTrips),
+          pastTrips: toArray(payload.pastTrips)
+        });
+      } else if (localActive) {
+        const st = String(localActive.status || 'SAVED').toUpperCase();
+        setTripsData({
+          activeTrip: st === 'ACTIVE' ? localActive : null,
+          savedTrips: st === 'SAVED' ? [localActive] : [],
+          pastTrips: st === 'COMPLETED' ? [localActive] : []
+        });
+      }
+
+      if (prefRes.status === 'fulfilled' && prefRes.value?.data?.data) {
+        setLearnedProfile(prefRes.value.data.data);
+      }
+    } catch {
+      // Keep graceful empty/local state
+    } finally {
+      setLoadingTrips(false);
+      setLoadingAiProfile(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      loadTripsAndInsights();
+    }
+  }, [user, loadTripsAndInsights]);
 
   // --- DATA FETCHING EFFECTS ---
   
@@ -171,6 +237,8 @@ export default function Profile() {
             finally { setLoadingReviews(false); }
         };
         fetchMyReviews();
+    } else if (currentView === 'my_trips') {
+        loadTripsAndInsights();
     } else if (currentView === 'payment_methods') {
         const fetchWallet = async () => {
             setLoadingPayment(true);
@@ -452,8 +520,8 @@ export default function Profile() {
     {
       title: "Travel activity",
       items: [
-        // Updated to use internal views instead of links
-        { icon: <Briefcase size={18} strokeWidth={1.5}/>, label: "Bookings & Trips", view: "my_bookings" },
+        { icon: <Compass size={18} strokeWidth={1.5}/>, label: "My Trips & AI Style", view: "my_trips" },
+        { icon: <Briefcase size={18} strokeWidth={1.5}/>, label: "Bookings & Reservations", view: "my_bookings" },
         { icon: <Heart size={18} strokeWidth={1.5}/>, label: "Saved lists", view: "saved_lists" },
         { icon: <MessageSquare size={18} strokeWidth={1.5}/>, label: "My reviews", view: "my_reviews" }
       ]
@@ -494,6 +562,79 @@ export default function Profile() {
       });
   }
 
+  const handleOpenTripInDashboard = (rawTrip) => {
+    const normalized = rawTrip.tripTitle ? rawTrip : normalizeServerTripToUi(rawTrip);
+    try {
+      localStorage.setItem('aurelia_active_trip', JSON.stringify(normalized));
+    } catch {
+      // Ignore quota errors
+    }
+    navigate('/trip-dashboard', { state: { trip: normalized } });
+  };
+
+  const handleRenameSavedTrip = async (tripId) => {
+    const trimmed = renameDraft.trim();
+    if (!trimmed) {
+      setRenamingTripId(null);
+      return;
+    }
+    try {
+      await tripAPI.renameTrip(tripId, trimmed);
+      setRenamingTripId(null);
+      await loadTripsAndInsights();
+    } catch {
+      alert('Could not rename trip.');
+    }
+  };
+
+  const handleStartSavedTrip = async (tripId) => {
+    try {
+      const res = await tripAPI.startTrip(tripId);
+      const started = res?.data?.data ? normalizeServerTripToUi(res.data.data) : null;
+      await loadTripsAndInsights();
+      if (started) {
+        handleOpenTripInDashboard(started);
+      }
+    } catch {
+      alert('Failed to start live trip.');
+    }
+  };
+
+  const handleCompleteActiveTrip = async (tripId) => {
+    try {
+      await tripAPI.completeTrip(tripId);
+      await loadTripsAndInsights();
+    } catch {
+      alert('Failed to complete trip.');
+    }
+  };
+
+  const handleReuseExistingTrip = async (tripId) => {
+    try {
+      const res = await tripAPI.reuseTrip(tripId, {});
+      const reused = res?.data?.data ? normalizeServerTripToUi(res.data.data) : null;
+      await loadTripsAndInsights();
+      if (reused) {
+        handleOpenTripInDashboard(reused);
+      }
+    } catch {
+      alert('Failed to clone & reuse trip.');
+    }
+  };
+
+  const handleResetLearnedPreferences = async () => {
+    if (!window.confirm('Reset all learned luxury, comfort, and vibe signals back to default?')) return;
+    setResettingAiProfile(true);
+    try {
+      const res = await profileAPI.resetPreferences();
+      if (res?.data?.data) setLearnedProfile(res.data.data);
+    } catch {
+      alert('Failed to reset AI preferences.');
+    } finally {
+      setResettingAiProfile(false);
+    }
+  };
+
   const getViewTitle = () => {
       const titles = {
           'personal_details': 'Personal Details',
@@ -504,9 +645,10 @@ export default function Profile() {
           'travel_companions': 'Travel Companions',
           'customization': 'Customization Preferences',
           'email_preferences': 'Email Preferences',
-          'my_bookings': 'Bookings & Trips', // New
-          'saved_lists': 'Saved Lists (Wishlist)', // New
-          'my_reviews': 'My Reviews', // New
+          'my_trips': 'My Trips & AI Travel Style',
+          'my_bookings': 'Bookings & Reservations',
+          'saved_lists': 'Saved Lists (Wishlist)',
+          'my_reviews': 'My Reviews',
           'safety_center': 'Safety Resource Center',
           'disputes': 'Dispute Resolution',
           'privacy': 'Privacy & Data',
@@ -543,6 +685,48 @@ export default function Profile() {
                 <p>{user.email} • {user.country || 'Add your location'}</p>
             </div>
         </div>
+
+        {/* --- PERSISTENT CURRENT / ACTIVE TRIP QUICK-ACCESS BANNER --- */}
+        {tripsData.activeTrip && (
+          <div className="mb-5 p-4 rounded-2xl bg-blue-50/90 dark:bg-blue-950/35 border border-blue-200 dark:border-blue-800/70 shadow-sm flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                <Radio size={18} strokeWidth={1.75} className="animate-pulse" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                    Live Trip in Progress · GPS Active
+                  </span>
+                </div>
+                <h3 className="text-sm md:text-base font-semibold text-slate-900 dark:text-white truncate">
+                  {tripsData.activeTrip.title || tripsData.activeTrip.tripTitle} ({tripsData.activeTrip.destination || tripsData.activeTrip.destination_city})
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  Stop #{Number(tripsData.activeTrip.currentStopIndex || 0) + 1} · {tripsData.activeTrip.daysCount || tripsData.activeTrip.duration_days || 2} Days · ${tripsData.activeTrip.totalEstimatedCost || 0} est.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => { setCurrentView('my_trips'); setTripTab('current'); }}
+                className="px-3.5 py-2 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                My Trips Hub
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenTripInDashboard(tripsData.activeTrip)}
+                className="px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer"
+              >
+                <Play size={13} fill="currentColor" />
+                <span>Resume Live Trip</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* --- DYNAMIC BREADCRUMB NAVIGATION --- */}
         <div className="breadcrumb-nav">
@@ -973,6 +1157,257 @@ export default function Profile() {
 
                             {/* --- NEW INTEGRATED VIEWS: TRAVEL ACTIVITY --- */}
                             
+                            {/* --- NEW INTEGRATED VIEWS: MY TRIPS HUB & AI INSIGHTS --- */}
+                            {currentView === 'my_trips' && (
+                              <motion.div key="my_trips" className="profile-sub-page space-y-6"
+                                initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} transition={{ duration: 0.2 }}>
+                                <div className="sub-page-header flex flex-wrap items-center justify-between gap-3">
+                                  <div>
+                                    <h2>My Trips Hub</h2>
+                                    <p>Track your live GPS trip, manage saved routes, or reuse past adventures.</p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigate('/travel-plan')}
+                                    className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+                                  >
+                                    <Sparkles size={14} />
+                                    <span>New Smart Plan</span>
+                                  </button>
+                                </div>
+
+                                {/* YOUR TRAVEL STYLE CARD */}
+                                <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm space-y-4">
+                                  <div className="flex flex-wrap items-start justify-between gap-3">
+                                    <div>
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                                        <Compass size={12} strokeWidth={1.75} />
+                                        Your Travel Style
+                                      </span>
+                                      <h3 className="text-lg font-semibold text-slate-900 dark:text-white mt-0.5">
+                                        {loadingAiProfile ? 'Loading travel persona...' : (learnedProfile?.comfortTier || 'Balanced Comfort')}
+                                      </h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                        Calibrated from {learnedProfile?.totalEditsTracked || 0} itinerary edits, hotel choices, and activity swaps.
+                                      </p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={handleResetLearnedPreferences}
+                                      disabled={resettingAiProfile}
+                                      className="text-xs font-semibold text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 inline-flex items-center gap-1.5 cursor-pointer underline underline-offset-4"
+                                    >
+                                      <RotateCcw size={12} strokeWidth={1.75} />
+                                      <span>{resettingAiProfile ? 'Resetting...' : 'Reset Preferences'}</span>
+                                    </button>
+                                  </div>
+
+                                  {learnedProfile && (
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+                                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                                        <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                          <span>Luxury Affinity</span>
+                                          <span className="text-blue-600 dark:text-blue-400 tabular-nums">
+                                            {Math.round((learnedProfile.luxuryAffinityScore ?? 0.5) * 100)}%
+                                          </span>
+                                        </div>
+                                        <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
+                                          <div
+                                            className="h-full bg-blue-600 rounded-full"
+                                            style={{ width: `${Math.round((learnedProfile.luxuryAffinityScore ?? 0.5) * 100)}%` }}
+                                          />
+                                        </div>
+                                        {learnedProfile.avgPreferredHotelPrice && (
+                                          <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                            Avg stay target: <strong>${Math.round(learnedProfile.avgPreferredHotelPrice)}/night</strong>
+                                          </p>
+                                        )}
+                                      </div>
+
+                                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
+                                          Top Vibes
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {toArray(learnedProfile.topVibes).map(v => (
+                                            <span key={v.name} className="px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold tabular-nums">
+                                              {v.name} · {Math.round((v.score || 0.5) * 100)}%
+                                            </span>
+                                          ))}
+                                        </div>
+                                      </div>
+
+                                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 space-y-2">
+                                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
+                                          Preferred Amenities
+                                        </span>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {toArray(learnedProfile.topAmenities).length > 0 ? (
+                                            toArray(learnedProfile.topAmenities).map(am => (
+                                              <span key={am} className="px-2.5 py-0.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-medium">
+                                                {am}
+                                              </span>
+                                            ))
+                                          ) : (
+                                            <span className="text-[11px] text-slate-400">Swap stays to learn favorite amenities</span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* 3 UNDERLINED OCEAN BLUE TABS */}
+                                <div className="flex items-center gap-6 border-b border-slate-200 dark:border-slate-800 overflow-x-auto">
+                                  {[
+                                    { id: 'current', label: `Current Trip${tripsData.activeTrip ? ' (1 Live)' : ''}` },
+                                    { id: 'saved', label: `Saved Trips (${tripsData.savedTrips.length})` },
+                                    { id: 'past', label: `Past Trips (${tripsData.pastTrips.length})` }
+                                  ].map(tab => (
+                                    <button
+                                      key={tab.id}
+                                      type="button"
+                                      onClick={() => setTripTab(tab.id)}
+                                      className={`pb-3 text-xs sm:text-sm font-semibold border-b-2 transition cursor-pointer whitespace-nowrap ${
+                                        tripTab === tab.id
+                                          ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                                          : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                      }`}
+                                    >
+                                      {tab.label}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {loadingTrips ? (
+                                  <div className="loading-state">Loading your trips...</div>
+                                ) : tripTab === 'current' ? (
+                                  tripsData.activeTrip ? (
+                                    <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800/70 shadow-sm space-y-4">
+                                      <div className="flex flex-wrap items-start justify-between gap-3">
+                                        <div>
+                                          <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase text-emerald-600 dark:text-emerald-400">
+                                            <Radio size={12} className="animate-pulse" />
+                                            Live GPS Trip In Progress
+                                          </span>
+                                          <h3 className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
+                                            {tripsData.activeTrip.title || tripsData.activeTrip.tripTitle}
+                                          </h3>
+                                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                                            {tripsData.activeTrip.destination || tripsData.activeTrip.destination_city} · Stop #{Number(tripsData.activeTrip.currentStopIndex || 0) + 1} · {tripsData.activeTrip.totalRouteDistanceKm || 0} km route
+                                          </p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => handleOpenTripInDashboard(tripsData.activeTrip)}
+                                            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                                          >
+                                            <Play size={13} fill="currentColor" />
+                                            <span>Resume Live Trip</span>
+                                          </button>
+                                          {Number.isFinite(Number(tripsData.activeTrip.id)) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => handleCompleteActiveTrip(tripsData.activeTrip.id)}
+                                              className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                            >
+                                              Complete Trip
+                                            </button>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="sub-page-card text-center py-10 space-y-3">
+                                      <Radio size={32} className="mx-auto text-slate-400" />
+                                      <h3 className="text-base font-bold text-slate-900 dark:text-white">No Live Trip Running</h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">Start any saved trip to enable live GPS stop tracking along your Dijkstra route.</p>
+                                    </div>
+                                  )
+                                ) : tripTab === 'saved' ? (
+                                  tripsData.savedTrips.length === 0 ? (
+                                    <div className="sub-page-card text-center py-10 space-y-3">
+                                      <Compass size={32} className="mx-auto text-slate-400" />
+                                      <h3 className="text-base font-bold text-slate-900 dark:text-white">No Saved Smart Plans Yet</h3>
+                                      <button className="btn-primary" onClick={() => navigate('/travel-plan')}>Generate Surprise Trip</button>
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                      {tripsData.savedTrips.map(st => (
+                                        <div key={st.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+                                          <div className="flex items-start justify-between gap-2">
+                                            {renamingTripId === st.id ? (
+                                              <div className="flex items-center gap-1.5 flex-1">
+                                                <input
+                                                  type="text"
+                                                  value={renameDraft}
+                                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                                  onKeyDown={(e) => e.key === 'Enter' && handleRenameSavedTrip(st.id)}
+                                                  className="flex-1 px-2.5 py-1 rounded-lg border border-blue-500 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-white"
+                                                  autoFocus
+                                                />
+                                                <button type="button" onClick={() => handleRenameSavedTrip(st.id)} className="p-1.5 rounded-lg bg-emerald-600 text-white cursor-pointer"><Check size={12}/></button>
+                                                <button type="button" onClick={() => setRenamingTripId(null)} className="p-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"><X size={12}/></button>
+                                              </div>
+                                            ) : (
+                                              <div className="min-w-0">
+                                                <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">{st.title || st.tripTitle}</h4>
+                                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                                  {st.destination} · {st.daysCount} Days · ${st.totalEstimatedCost} est.
+                                                </p>
+                                              </div>
+                                            )}
+                                          </div>
+                                          <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                            <button type="button" onClick={() => handleOpenTripInDashboard(st)} className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold cursor-pointer">Open &amp; Edit</button>
+                                            {Number.isFinite(Number(st.id)) && (
+                                              <>
+                                                <button type="button" onClick={() => { setRenamingTripId(st.id); setRenameDraft(st.title || ''); }} className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"><Edit3 size={11}/>Rename</button>
+                                                <button type="button" onClick={() => handleStartSavedTrip(st.id)} className="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"><Play size={11}/>Start Trip</button>
+                                                <button type="button" onClick={() => handleReuseExistingTrip(st.id)} className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"><RefreshCw size={11}/>Reuse</button>
+                                              </>
+                                            )}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )
+                                ) : (
+                                  tripsData.pastTrips.length === 0 ? (
+                                    <div className="sub-page-card text-center py-10 space-y-2">
+                                      <Flag size={32} className="mx-auto text-slate-400" />
+                                      <h3 className="text-base font-bold text-slate-900 dark:text-white">No Completed Trips Yet</h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">Completed live trips are archived here so you can clone and reuse them anytime.</p>
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                      {tripsData.pastTrips.map(pt => (
+                                        <div key={pt.id} className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3">
+                                          <div>
+                                            <span className="text-[10px] font-black uppercase text-slate-400">Completed Journey</span>
+                                            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">{pt.title || pt.tripTitle}</h4>
+                                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                              {pt.destination} · {pt.daysCount} Days · ${pt.totalEstimatedCost} total
+                                            </p>
+                                          </div>
+                                          <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                            <button type="button" onClick={() => handleOpenTripInDashboard(pt)} className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold cursor-pointer">View Archive</button>
+                                            {Number.isFinite(Number(pt.id)) && (
+                                              <button type="button" onClick={() => handleReuseExistingTrip(pt.id)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer">
+                                                <RefreshCw size={11} />
+                                                <span>Reuse This Trip</span>
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )
+                                )}
+                              </motion.div>
+                            )}
+
                             {/* VIEW: MY BOOKINGS */}
                             {currentView === 'my_bookings' && (
                                 <motion.div key="my_bookings" className="profile-sub-page"
