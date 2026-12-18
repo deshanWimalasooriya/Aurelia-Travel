@@ -2,6 +2,7 @@ import { createContext, useState, useEffect, useContext } from 'react'
 import axios from 'axios'
 import { useNavigate } from 'react-router-dom'
 import { normalizeUser, validateStoredAuth } from '../utils/normalizeUser'
+import { clearAccessToken, setAccessToken } from '../services/authToken'
 
 export const AuthContext = createContext()
 
@@ -15,10 +16,7 @@ export const AuthProvider = ({ children }) => {
   // 1. CHECK SESSION
   const checkAuth = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const res = await axios.get(`${API_URL}/me`, {
-        headers,
         withCredentials: true 
       });
 
@@ -48,7 +46,7 @@ export const AuthProvider = ({ children }) => {
 
       if (res.data.success) {
         if (res.data.token) {
-          localStorage.setItem('token', res.data.token);
+          setAccessToken(res.data.token);
         }
         const validUser = normalizeUser(res.data);
         if (validUser) {
@@ -80,9 +78,8 @@ export const AuthProvider = ({ children }) => {
     } catch (err) {
       console.error(err);
     } finally {
-      localStorage.removeItem('token');
+      clearAccessToken();
       localStorage.removeItem('user');
-      sessionStorage.removeItem('token');
       setUser(null);
       navigate('/auth'); 
     }

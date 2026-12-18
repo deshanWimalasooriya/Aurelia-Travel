@@ -7,6 +7,7 @@ import { Mail, Lock, User, Eye, EyeOff, ArrowRight, AlertCircle, CheckCircle, Sh
 import GoogleSignInButton from '../components/auth/GoogleSignInButton'
 import './styles/LoginRegister.css'
 import axios from 'axios'
+import { setAccessToken } from '../services/authToken'
 
 // --- STANDARD MINIMAL SVGS FOR BRANDS ---
 const FacebookIcon = () => (
@@ -79,7 +80,7 @@ export default function Auth(){
             return;
         }
         if (res.data?.token) {
-            localStorage.setItem('token', res.data.token);
+            setAccessToken(res.data.token);
         }
         const normalized = normalizeUser(res.data);
         if (normalized) {
@@ -178,7 +179,7 @@ export default function Auth(){
                 return; 
             }
             if (response.data?.token) {
-                localStorage.setItem('token', response.data.token);
+                setAccessToken(response.data.token);
             }
             const normalized = normalizeUser(response.data);
             if (normalized) {
@@ -192,7 +193,7 @@ export default function Auth(){
                 withCredentials: true
             });
             if (twoFaRes.data?.token) {
-                localStorage.setItem('token', twoFaRes.data.token);
+                setAccessToken(twoFaRes.data.token);
             }
             const normalized = normalizeUser(twoFaRes.data);
             if (normalized) {

@@ -11,6 +11,7 @@ import './styles/Header.css'
 import { useWishlist } from '../../context/WishlistContext';
 import { useTheme } from '../../context/ThemeContext';
 import { getUserDisplayName, formatRoleLabel } from '../../utils/normalizeUser';
+import { clearAccessToken } from '../../services/authToken';
 
 const Header = () => {
   const location = useLocation()
@@ -73,8 +74,7 @@ const Header = () => {
       await axios.post(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/auth/logout`, {}, {
         withCredentials: true
       });
-      localStorage.removeItem('token');
-      sessionStorage.removeItem('token');
+      clearAccessToken();
       clearUser();
       await checkAuth();
       navigate('/auth');

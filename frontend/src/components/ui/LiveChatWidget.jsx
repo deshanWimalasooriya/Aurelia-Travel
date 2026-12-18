@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
+import { useUser } from '../../context/userContext';
 import { X, MessageCircle, Send, Paperclip, CheckCheck } from 'lucide-react';
 import { subscribeToPostgresInserts } from "../../services/supabaseRealtime";
 import './styles/LiveChatWidget.css';
 
 const LiveChatWidget = () => {
+    const { user } = useUser();
     const [isOpen, setIsOpen] = useState(false);
     const [messages, setMessages] = useState([]);
     const [newMessage, setNewMessage] = useState("");
@@ -15,18 +17,15 @@ const LiveChatWidget = () => {
     const isOpenRef = useRef(isOpen);
 
     useEffect(() => {
-        const token = localStorage.getItem('token');
-        if (!token) return;
+        if (!user) return;
         api.get('/chat/unread-count').then(res => {
             if (res.data?.success) setUnreadCount(res.data.count || 0);
         }).catch(() => {});
-    }, []);
+    }, [user]);
 
     useEffect(() => {
         isOpenRef.current = isOpen;
-        const token = localStorage.getItem('token');
-
-        if (!isOpen || !token) return;
+        if (!isOpen || !user) return;
 
         // Fetch full history only when opened with an active session
         api.get('/chat').then(res => {
@@ -48,7 +47,7 @@ const LiveChatWidget = () => {
         setSocket(channel);
 
         return () => channel.unsubscribe();
-    }, [isOpen]);
+    }, [isOpen, user]);
 
     useEffect(() => {
         if (isOpen) messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
