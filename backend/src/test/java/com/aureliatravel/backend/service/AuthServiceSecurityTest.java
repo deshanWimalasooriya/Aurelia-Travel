@@ -5,6 +5,7 @@ import com.aureliatravel.backend.repository.UserRepository;
 import com.aureliatravel.backend.security.AttemptLimiter;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.security.JwtService;
+import com.aureliatravel.backend.security.SessionCookies;
 import com.aureliatravel.backend.security.TotpService;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +55,7 @@ class AuthServiceSecurityTest {
 
     private AuthService service(String googleClientId) {
         return new AuthService(userRepository, encoder, jwtService, totpService, new AttemptLimiter(),
-                mock(RestClient.class), googleClientId, "token", false);
+                mock(RestClient.class), googleClientId, "token", new SessionCookies(false, "Lax"));
     }
 
     private AuthService service() {
