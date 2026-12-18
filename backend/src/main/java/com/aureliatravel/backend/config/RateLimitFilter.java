@@ -23,6 +23,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private final Map<String, Bucket> authBuckets = new ConcurrentHashMap<>();
     private final Map<String, Bucket> searchBuckets = new ConcurrentHashMap<>();
+    /** NS-13: booking creation holds inventory, so it gets a much tighter budget than search. */
+    private final Map<String, Bucket> bookingBuckets = new ConcurrentHashMap<>();
 
     @Override
     protected void doFilterInternal(
@@ -37,6 +39,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
             Bucket bucket = authBuckets.computeIfAbsent(clientIp, k -> createBucket(40, Duration.ofMinutes(1)));
             if (!bucket.tryConsume(1)) {
                 writeTooManyRequests(response, "Too many authentication requests. Please retry shortly.");
+                return;
+            }
+        } else if ("POST".equalsIgnoreCase(request.getMethod()) && path.startsWith("/api/bookings")) {
+            Bucket bucket = bookingBuckets.computeIfAbsent(clientIp, k -> createBucket(20, Duration.ofHours(1)));
+            if (!bucket.tryConsume(1)) {
+                writeTooManyRequests(response, "Too many booking attempts. Please try again later.");
                 return;
             }
         } else if ("GET".equalsIgnoreCase(request.getMethod())

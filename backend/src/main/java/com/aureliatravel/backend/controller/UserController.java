@@ -41,6 +41,22 @@ public class UserController {
         return Map.of("success", true, "data", authService.toSafeUserMap(user));
     }
 
+    /**
+     * Self-service partner sign-up used by the property onboarding page. Safe to offer because a
+     * new manager's hotels stay hidden until an admin approves them (NS-24) and managers can only
+     * change their own hotels and rooms (NS-04). Admin role changes go through /api/admin.
+     */
+    @PutMapping("/upgrade-to-manager")
+    public Map<String, Object> upgradeToManager(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        User user = userRepository.findByIdAndDeletedAtIsNull(principal.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if ("USER".equals(user.getRole())) {
+            user.setRole("HOTEL_MANAGER");
+            userRepository.save(user);
+        }
+        return Map.of("success", true, "data", authService.toSafeUserMap(user));
+    }
+
     @PutMapping("/profile")
     public Map<String, Object> updateProfile(
             @AuthenticationPrincipal AuthUserPrincipal principal,

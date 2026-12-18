@@ -31,7 +31,8 @@ const SuperHotels = () => {
     const loadHotels = async () => {
         setLoading(true);
         try {
-            const res = await api.get('/hotels');
+            // All hotels incl. pending; /hotels is the public (approved-only) search.
+            const res = await api.get('/admin/hotels');
             const data = Array.isArray(res.data) ? res.data : (res.data.data || []);
             setHotels(data);
         } catch(err) { 
@@ -42,12 +43,26 @@ const SuperHotels = () => {
         }
     };
 
+    // A hotel is public only when it is active AND approved. Publishing approves a pending
+    // hotel (manager-created hotels start as pending) and activates it; hiding deactivates it.
+    const isLive = (hotel) => hotel.is_active && hotel.status === 'approved';
+
     const toggleStatus = async (hotel) => {
-        const action = hotel.is_active ? 'HIDE' : 'PUBLISH';
+        const publishing = !isLive(hotel);
+        const action = publishing ? 'PUBLISH' : 'HIDE';
         if(!window.confirm(`Are you sure you want to ${action} this hotel?`)) return;
         
         try {
-            await api.put(`/hotels/${hotel.id}`, { is_active: !hotel.is_active });
+            if (publishing) {
+                if (hotel.status !== 'approved') {
+                    await api.put(`/admin/hotels/${hotel.id}/status`, { status: 'approved' });
+                }
+                if (!hotel.is_active) {
+                    await api.put(`/hotels/${hotel.id}`, { is_active: true });
+                }
+            } else {
+                await api.put(`/hotels/${hotel.id}`, { is_active: false });
+            }
             await loadHotels(); 
         } catch(err) { 
             console.error(err);
@@ -157,7 +172,7 @@ const SuperHotels = () => {
                             <tr><td colSpan="4" style={{textAlign: 'center', padding: '40px'}}><Loader2 className="animate-spin mx-auto" color="var(--text-muted)"/></td></tr>
                         ) : filtered.length > 0 ? (
                             filtered.map(hotel => (
-                                <tr key={hotel.id} style={{ opacity: hotel.is_active ? 1 : 0.6 }}>
+                                <tr key={hotel.id} style={{ opacity: isLive(hotel) ? 1 : 0.6 }}>
                                     <td>
                                         <div className="sa-hotel-name">{hotel.name}</div>
                                         <div className="sa-hotel-sub">{hotel.email || 'No Contact Info'}</div>
@@ -166,8 +181,8 @@ const SuperHotels = () => {
                                         <div className="sa-hotel-sub"><MapPin size={14}/> {hotel.city}, {hotel.country}</div>
                                     </td>
                                     <td>
-                                        <span className={`sa-status-badge ${hotel.is_active ? 'active' : 'inactive'}`}>
-                                            {hotel.is_active ? 'Active' : 'Hidden'}
+                                        <span className={`sa-status-badge ${isLive(hotel) ? 'active' : 'inactive'}`}>
+                                            {hotel.status !== 'approved' ? 'Pending approval' : hotel.is_active ? 'Active' : 'Hidden'}
                                         </span>
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
@@ -178,8 +193,8 @@ const SuperHotels = () => {
                                             <button className="sa-action-btn" title="View Details" onClick={() => handleViewHotel(hotel)}>
                                                 <Eye size={18} color="var(--text-secondary)"/>
                                             </button>
-                                            <button className="sa-action-btn" title={hotel.is_active ? "Unpublish" : "Publish"} onClick={() => toggleStatus(hotel)}>
-                                                <Power size={18} color={hotel.is_active ? "#10b981" : "#f59e0b"}/>
+                                            <button className="sa-action-btn" title={isLive(hotel) ? "Unpublish" : "Approve & publish"} onClick={() => toggleStatus(hotel)}>
+                                                <Power size={18} color={isLive(hotel) ? "#10b981" : "#f59e0b"}/>
                                             </button>
                                             <button className="sa-action-btn delete" title="Delete Hotel" onClick={() => initiateDelete(hotel)}>
                                                 <Trash2 size={18} color="#ef4444"/>

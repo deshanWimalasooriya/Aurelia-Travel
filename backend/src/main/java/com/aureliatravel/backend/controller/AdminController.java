@@ -145,6 +145,13 @@ public class AdminController {
                 hotelRepository.findAll().stream().map(hotelService::toHotelSummary).toList());
     }
 
+    /** Approve, reject or re-queue a hotel; only approved and active hotels are public (NS-24). */
+    @PutMapping("/hotels/{id}/status")
+    public Map<String, Object> updateHotelStatus(@PathVariable Long id, @RequestBody Map<String, Object> req) {
+        Object status = req.get("status");
+        return hotelService.updateHotelStatus(id, status == null ? null : String.valueOf(status));
+    }
+
     @GetMapping("/bookings")
     public Map<String, Object> bookings() {
         return Map.of("success", true, "data", bookingRepository.findAll());
