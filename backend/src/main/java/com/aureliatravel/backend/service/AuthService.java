@@ -4,7 +4,9 @@ import com.aureliatravel.backend.entity.User;
 import com.aureliatravel.backend.repository.UserRepository;
 import com.aureliatravel.backend.security.AttemptLimiter;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import com.aureliatravel.backend.security.JwtService;
+import com.aureliatravel.backend.security.SessionCookies;
 import com.aureliatravel.backend.security.TotpService;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -63,7 +66,7 @@ public class AuthService {
     private final RestClient restClient;
     private final String googleClientId;
     private final String cookieName;
-    private final boolean cookieSecure;
+    private final SessionCookies sessionCookies;
     private final SecureRandom random = new SecureRandom();
     /** Last accepted TOTP time step per user, so one code cannot be used twice (replay). */
     private final Map<Long, Long> lastTotpStep = new ConcurrentHashMap<>();
@@ -79,7 +82,7 @@ public class AuthService {
             @Qualifier("genericRestClient") RestClient restClient,
             @Value("${aurelia.google.client-id:}") String googleClientId,
             @Value("${aurelia.jwt.cookie-name:token}") String cookieName,
-            @Value("${aurelia.jwt.cookie-secure:false}") boolean cookieSecure
+            SessionCookies sessionCookies
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
@@ -89,7 +92,7 @@ public class AuthService {
         this.restClient = restClient;
         this.googleClientId = googleClientId;
         this.cookieName = cookieName;
-        this.cookieSecure = cookieSecure;
+        this.sessionCookies = sessionCookies;
         this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
 
@@ -194,7 +197,7 @@ public class AuthService {
             created.setEmail(email);
             created.setFirstName(truncate(firstName, 100));
             created.setLastName(truncate(lastName.isBlank() ? "User" : lastName, 100));
-            created.setAvatarUrl(picture.startsWith("https://") ? picture : null);
+            created.setAvatarUrl(ImageUrlPolicy.defaults().allowedOrNull(picture));
             created.setGoogleId(sub);
             created.setRole("USER");
             created.setIsVerified(true);
@@ -205,8 +208,8 @@ public class AuthService {
 
         if (user.getGoogleId() == null && !sub.isBlank()) {
             user.setGoogleId(sub);
-            if (user.getAvatarUrl() == null && picture.startsWith("https://")) {
-                user.setAvatarUrl(picture);
+            if (user.getAvatarUrl() == null) {
+                user.setAvatarUrl(ImageUrlPolicy.defaults().allowedOrNull(picture));
             }
             userRepository.save(user);
         }
@@ -350,12 +353,8 @@ public class AuthService {
 
     private Map<String, Object> twoFactorChallenge(User user, HttpServletResponse response) {
         String ticket = jwtService.generateTwoFactorToken(user.getId(), user.getTokenVersion());
-        Cookie cookie = new Cookie(TWO_FACTOR_COOKIE, ticket);
-        cookie.setHttpOnly(true);
-        cookie.setSecure(cookieSecure);
-        cookie.setPath("/api/auth");
-        cookie.setMaxAge((int) (JwtService.TWO_FACTOR_TTL_MS / 1000L));
-        response.addCookie(cookie);
+        sessionCookies.set(response, TWO_FACTOR_COOKIE, ticket, "/api/auth",
+                Duration.ofMillis(JwtService.TWO_FACTOR_TTL_MS));
         // The ticket is also returned in the body because the deployed frontend and API are on
         // different sites, where browsers may not send the cookie back.
         return Map.of(
@@ -476,22 +475,12 @@ public class AuthService {
         String token = jwtService.generateToken(
                 user.getId(), user.getEmail(), user.getRole(), user.getFirstName(), user.getLastName(), user.getTokenVersion()
         );
-        Cookie cookie = new Cookie(cookieName, token);
-        cookie.setHttpOnly(true);
-        cookie.setSecure(cookieSecure);
-        cookie.setPath("/");
-        cookie.setMaxAge((int) (jwtService.getExpirationMs() / 1000L));
-        response.addCookie(cookie);
+        sessionCookies.set(response, cookieName, token, "/", Duration.ofMillis(jwtService.getExpirationMs()));
         return token;
     }
 
     private void clearCookie(HttpServletResponse response, String name, String path) {
-        Cookie cookie = new Cookie(name, "");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(cookieSecure);
-        cookie.setPath(path);
-        cookie.setMaxAge(0);
-        response.addCookie(cookie);
+        sessionCookies.clear(response, name, path);
     }
 
     private Map<String, Object> unauthenticated() {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { clearAccessToken, purgeLegacyTokenStorage } from '../../services/authToken';
 
 /**
  * Global React Error Boundary catching unexpected render errors
@@ -23,9 +24,9 @@ class ErrorBoundary extends React.Component {
 
   handleResetSession = () => {
     try {
-      localStorage.removeItem('token');
+      clearAccessToken();
+      purgeLegacyTokenStorage();
       localStorage.removeItem('user');
-      sessionStorage.removeItem('token');
     } catch {
       // Ignore storage access errors
     }

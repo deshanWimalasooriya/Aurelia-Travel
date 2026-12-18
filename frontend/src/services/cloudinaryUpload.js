@@ -12,11 +12,8 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080/api';
 export const uploadImageDirectly = async (file) => {
     try {
         // 1. Get the VIP Pass (Signature) from your backend
-        // Make sure to send the auth token so the backend knows who is asking!
-        const token = localStorage.getItem('token') || document.cookie.replace(/(?:(?:^|.*;\s*)token\s*\=\s*([^;]*).*$)|^.*$/, "$1");
-        
+        // The session cookie / in-memory token identify the caller (see services/authToken.js).
         const sigResponse = await axios.get(`${API_URL}/upload/signature`, {
-            headers: { Authorization: `Bearer ${token}` },
             withCredentials: true 
         });
 

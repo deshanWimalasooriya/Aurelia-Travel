@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../../services/api'; 
 import { motion, AnimatePresence } from 'framer-motion';
-import { Search, MapPin, Power, Mail, Loader2, Eye, X, Bed, DollarSign, Users, Building, Trash2, ExternalLink, Smartphone, CheckCircle } from 'lucide-react';
+import { Search, MapPin, Power, Mail, Loader2, Eye, X, Bed, DollarSign, Users, Building, Trash2, ExternalLink, CheckCircle } from 'lucide-react';
 import './styles/super-hotels.css';
 
 const SuperHotels = () => {
@@ -17,10 +17,9 @@ const SuperHotels = () => {
     const [hotelRooms, setHotelRooms] = useState([]);
     const [loadingRooms, setLoadingRooms] = useState(false);
 
-    // --- OTP Delete State ---
+    // --- Delete confirmation state ---
     const [showOtpModal, setShowOtpModal] = useState(false);
     const [hotelToDelete, setHotelToDelete] = useState(null);
-    const [otpStep, setOtpStep] = useState('request'); 
     const [otpInput, setOtpInput] = useState('');
     const [isOtpLoading, setIsOtpLoading] = useState(false);
 
@@ -31,7 +30,8 @@ const SuperHotels = () => {
     const loadHotels = async () => {
         setLoading(true);
         try {
-            const res = await api.get('/hotels');
+            // All hotels incl. pending; /hotels is the public (approved-only) search.
+            const res = await api.get('/admin/hotels');
             const data = Array.isArray(res.data) ? res.data : (res.data.data || []);
             setHotels(data);
         } catch(err) { 
@@ -42,12 +42,26 @@ const SuperHotels = () => {
         }
     };
 
+    // A hotel is public only when it is active AND approved. Publishing approves a pending
+    // hotel (manager-created hotels start as pending) and activates it; hiding deactivates it.
+    const isLive = (hotel) => hotel.is_active && hotel.status === 'approved';
+
     const toggleStatus = async (hotel) => {
-        const action = hotel.is_active ? 'HIDE' : 'PUBLISH';
+        const publishing = !isLive(hotel);
+        const action = publishing ? 'PUBLISH' : 'HIDE';
         if(!window.confirm(`Are you sure you want to ${action} this hotel?`)) return;
         
         try {
-            await api.put(`/hotels/${hotel.id}`, { is_active: !hotel.is_active });
+            if (publishing) {
+                if (hotel.status !== 'approved') {
+                    await api.put(`/admin/hotels/${hotel.id}/status`, { status: 'approved' });
+                }
+                if (!hotel.is_active) {
+                    await api.put(`/hotels/${hotel.id}`, { is_active: true });
+                }
+            } else {
+                await api.put(`/hotels/${hotel.id}`, { is_active: false });
+            }
             await loadHotels(); 
         } catch(err) { 
             console.error(err);
@@ -79,27 +93,19 @@ const SuperHotels = () => {
         window.open(`/hotel/${id}`, '_blank');
     };
 
-    // --- OTP DELETE FLOW ---
+    // --- DELETE FLOW ---
+    // NS-22: the old "OTP" was a fixed 123456 shown in an alert and never checked by the server,
+    // so it only looked like a second factor. Deletion now asks for an explicit typed confirmation.
     const initiateDelete = (hotel) => {
         setHotelToDelete(hotel);
-        setOtpStep('request');
         setOtpInput('');
         setShowOtpModal(true);
     };
 
-    const requestOtp = () => {
-        setIsOtpLoading(true);
-        setTimeout(() => {
-            setIsOtpLoading(false);
-            setOtpStep('verify');
-            alert("SECURITY: Your OTP is 123456"); 
-        }, 1500);
-    };
-
     const verifyAndDelete = async (e) => {
         e.preventDefault();
-        if (otpInput !== '123456') { 
-            alert("Invalid OTP. Please try again.");
+        if (otpInput !== 'DELETE') {
+            alert("Type DELETE to confirm.");
             return;
         }
 
@@ -157,7 +163,7 @@ const SuperHotels = () => {
                             <tr><td colSpan="4" style={{textAlign: 'center', padding: '40px'}}><Loader2 className="animate-spin mx-auto" color="var(--text-muted)"/></td></tr>
                         ) : filtered.length > 0 ? (
                             filtered.map(hotel => (
-                                <tr key={hotel.id} style={{ opacity: hotel.is_active ? 1 : 0.6 }}>
+                                <tr key={hotel.id} style={{ opacity: isLive(hotel) ? 1 : 0.6 }}>
                                     <td>
                                         <div className="sa-hotel-name">{hotel.name}</div>
                                         <div className="sa-hotel-sub">{hotel.email || 'No Contact Info'}</div>
@@ -166,8 +172,8 @@ const SuperHotels = () => {
                                         <div className="sa-hotel-sub"><MapPin size={14}/> {hotel.city}, {hotel.country}</div>
                                     </td>
                                     <td>
-                                        <span className={`sa-status-badge ${hotel.is_active ? 'active' : 'inactive'}`}>
-                                            {hotel.is_active ? 'Active' : 'Hidden'}
+                                        <span className={`sa-status-badge ${isLive(hotel) ? 'active' : 'inactive'}`}>
+                                            {hotel.status !== 'approved' ? 'Pending approval' : hotel.is_active ? 'Active' : 'Hidden'}
                                         </span>
                                     </td>
                                     <td style={{ textAlign: 'right' }}>
@@ -178,8 +184,8 @@ const SuperHotels = () => {
                                             <button className="sa-action-btn" title="View Details" onClick={() => handleViewHotel(hotel)}>
                                                 <Eye size={18} color="var(--text-secondary)"/>
                                             </button>
-                                            <button className="sa-action-btn" title={hotel.is_active ? "Unpublish" : "Publish"} onClick={() => toggleStatus(hotel)}>
-                                                <Power size={18} color={hotel.is_active ? "#10b981" : "#f59e0b"}/>
+                                            <button className="sa-action-btn" title={isLive(hotel) ? "Unpublish" : "Approve & publish"} onClick={() => toggleStatus(hotel)}>
+                                                <Power size={18} color={isLive(hotel) ? "#10b981" : "#f59e0b"}/>
                                             </button>
                                             <button className="sa-action-btn delete" title="Delete Hotel" onClick={() => initiateDelete(hotel)}>
                                                 <Trash2 size={18} color="#ef4444"/>
@@ -270,7 +276,7 @@ const SuperHotels = () => {
             )}
             </AnimatePresence>
 
-            {/* --- OTP DELETE MODAL --- */}
+            {/* --- DELETE CONFIRMATION MODAL --- */}
             <AnimatePresence>
             {showOtpModal && (
                 <motion.div className="sa-modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowOtpModal(false)}>
@@ -280,30 +286,19 @@ const SuperHotels = () => {
                         </div>
                         <div className="sa-modal-body" style={{paddingTop: 0}}>
                             <div className="otp-icon-wrapper">
-                                <Smartphone size={32} color="var(--color-primary)"/>
+                                <Trash2 size={32} color="var(--color-primary)"/>
                             </div>
                             
-                            {otpStep === 'request' ? (
-                                <>
-                                    <h3 style={{margin: '0 0 10px', color: 'var(--color-dark)'}}>Delete {hotelToDelete?.name}?</h3>
-                                    <p className="modal-text">
-                                        This action is irreversible. To confirm deletion, 
-                                        we need to verify your identity via OTP.
-                                    </p>
-                                    <button className="btn-primary-large" onClick={requestOtp} disabled={isOtpLoading}>
-                                        {isOtpLoading ? <Loader2 className="animate-spin" /> : "Send OTP"}
-                                    </button>
-                                </>
-                            ) : (
-                                <form onSubmit={verifyAndDelete} className="otp-form">
-                                    <h3 style={{margin: '0 0 10px', color: 'var(--color-dark)'}}>Enter OTP</h3>
-                                    <p className="modal-text">Code sent to admin mobile (Dev: 123456)</p>
-                                    <input type="text" className="otp-input" placeholder="• • • • • •" maxLength={6} value={otpInput} onChange={e => setOtpInput(e.target.value)} autoFocus/>
-                                    <button type="submit" className="btn-danger-large" disabled={isOtpLoading || otpInput.length < 6}>
-                                        {isOtpLoading ? <Loader2 className="animate-spin" /> : "Confirm Delete"}
-                                    </button>
-                                </form>
-                            )}
+                            <form onSubmit={verifyAndDelete} className="otp-form">
+                                <h3 style={{margin: '0 0 10px', color: 'var(--color-dark)'}}>Delete {hotelToDelete?.name}?</h3>
+                                <p className="modal-text">
+                                    This action is irreversible. Type <strong>DELETE</strong> to confirm.
+                                </p>
+                                <input type="text" className="otp-input" placeholder="DELETE" maxLength={6} value={otpInput} onChange={e => setOtpInput(e.target.value)} autoFocus/>
+                                <button type="submit" className="btn-danger-large" disabled={isOtpLoading || otpInput !== 'DELETE'}>
+                                    {isOtpLoading ? <Loader2 className="animate-spin" /> : "Confirm Delete"}
+                                </button>
+                            </form>
                         </div>
                     </motion.div>
                 </motion.div>

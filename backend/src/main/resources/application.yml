@@ -37,6 +37,14 @@ spring:
 
 aurelia:
   frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
+  images:
+    # Extra hosts (comma-separated) allowed in stored image URLs, besides Unsplash, Cloudinary,
+    # Google avatars and the SUPABASE_URL host (NS-28).
+    allowed-hosts: ${ALLOWED_IMAGE_HOSTS:}
+  rate-limit:
+    # Proxies in front of the API that append to X-Forwarded-For (1 for a typical PaaS load
+    # balancer). 0 = use the socket address. Too high lets clients spoof their IP (NS-17).
+    trusted-proxy-hops: ${TRUSTED_PROXY_HOPS:1}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,https://aurelia-travel-c595a.web.app,https://aurelia-travel-c595a.firebaseapp.com}
   jwt:
@@ -46,11 +54,15 @@ aurelia:
     cookie-name: ${JWT_COOKIE_NAME:token}
     # .env.example documents COOKIE_SECURE; JWT_COOKIE_SECURE is kept for older setups.
     cookie-secure: ${COOKIE_SECURE:${JWT_COOKIE_SECURE:false}}
+    # Lax (default) when frontend and API share a site; None (needs COOKIE_SECURE=true) when they don't.
+    cookie-same-site: ${COOKIE_SAME_SITE:Lax}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   ml:
     service-url: ${ML_SERVICE_URL:http://localhost:8000}
     timeout-ms: ${ML_TIMEOUT_MS:12000}
+    # Shared secret sent as X-ML-Api-Key; must match ML_API_KEY on the ML service (NS-19).
+    api-key: ${ML_API_KEY:}
   supabase:
     url: ${SUPABASE_URL:}
     service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}

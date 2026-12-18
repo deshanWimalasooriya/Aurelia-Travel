@@ -76,6 +76,11 @@ public class Booking {
     @Column(name = "special_requests", columnDefinition = "TEXT")
     private String specialRequests;
 
+    /** SHA-256 (hex) of the guest confirmation token; null for bookings made by a logged-in user. */
+    @Column(name = "guest_token_hash", length = 64)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String guestTokenHash;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -131,6 +136,9 @@ public class Booking {
     public void setArrivalTime(String arrivalTime) { this.arrivalTime = arrivalTime; }
     public String getSpecialRequests() { return specialRequests; }
     public void setSpecialRequests(String specialRequests) { this.specialRequests = specialRequests; }
+    public String getGuestTokenHash() { return guestTokenHash; }
+    public void setGuestTokenHash(String guestTokenHash) { this.guestTokenHash = guestTokenHash; }
     public Instant getCreatedAt() { return createdAt; }
+    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

@@ -2,6 +2,7 @@ package com.aureliatravel.backend.service;
 
 import com.aureliatravel.backend.entity.TouristPlace;
 import com.aureliatravel.backend.repository.TouristPlaceRepository;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +16,14 @@ import java.util.*;
  */
 @Service
 public class AdminLocationService {
+
+    /** NS-28: image URL allow-list; defaults apply when not injected (unit tests). */
+    private ImageUrlPolicy imageUrlPolicy = ImageUrlPolicy.defaults();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setImageUrlPolicy(ImageUrlPolicy imageUrlPolicy) {
+        this.imageUrlPolicy = imageUrlPolicy;
+    }
 
     private final TouristPlaceRepository placeRepository;
 
@@ -137,7 +146,7 @@ public class AdminLocationService {
         Object pop = req.get("popularity_score") != null ? req.get("popularity_score") : req.get("popularityScore");
         if (pop != null) tp.setPopularityScore(new BigDecimal(String.valueOf(pop)));
         Object img = req.get("image_url") != null ? req.get("image_url") : req.get("imageUrl");
-        if (img != null) tp.setImageUrl(String.valueOf(img));
+        if (img != null) tp.setImageUrl(imageUrlPolicy.requireAllowed(String.valueOf(img), "image_url"));
     }
 
     public Map<String, Object> toLocationDto(TouristPlace tp) {

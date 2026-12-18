@@ -11,4 +11,5 @@ public interface BookingRepository extends JpaRepository<Booking, Long> {
     List<Booking> findByHotelIdOrderByCreatedAtDesc(Long hotelId);
     List<Booking> findByHotelIdInOrderByCreatedAtDesc(List<Long> hotelIds);
     Optional<Booking> findByBookingReference(String bookingReference);
+    List<Booking> findByStatusAndCreatedAtBefore(String status, java.time.Instant cutoff);
 }

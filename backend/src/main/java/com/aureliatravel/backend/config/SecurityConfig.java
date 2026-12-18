@@ -1,5 +1,6 @@
 package com.aureliatravel.backend.config;
 
+import com.aureliatravel.backend.security.CsrfHeaderFilter;
 import com.aureliatravel.backend.security.JwtAuthenticationFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,17 +33,20 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final RateLimitFilter rateLimitFilter;
+    private final CsrfHeaderFilter csrfHeaderFilter;
     private final String frontendOrigin;
     private final String corsAllowedOrigins;
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
             RateLimitFilter rateLimitFilter,
+            CsrfHeaderFilter csrfHeaderFilter,
             @Value("${aurelia.frontend-origin:http://localhost:5173}") String frontendOrigin,
             @Value("${aurelia.cors.allowed-origins:http://localhost:5173,http://localhost:5174,https://aurelia-travel-c595a.web.app,https://aurelia-travel-c595a.firebaseapp.com}") String corsAllowedOrigins
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.rateLimitFilter = rateLimitFilter;
+        this.csrfHeaderFilter = csrfHeaderFilter;
         this.frontendOrigin = frontendOrigin;
         this.corsAllowedOrigins = corsAllowedOrigins;
     }
@@ -62,7 +66,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers("/api/trips/shared/**", "/api/trips/feedback").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/trips/shared/**").permitAll()
                         .requestMatchers("/api/smart-plan/**").permitAll()
                         .requestMatchers("/api/bookings/guest", "/api/bookings/guest/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/hotels/**", "/api/rooms/**", "/api/amenities/**",
@@ -74,6 +78,8 @@ public class SecurityConfig {
                         .anyRequest().authenticated()
                 )
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+                // NS-18: cookie-authenticated writes must carry X-Requested-With (CSRF guard).
+                .addFilterBefore(csrfHeaderFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();

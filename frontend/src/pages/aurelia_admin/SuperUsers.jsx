@@ -24,13 +24,6 @@ const SuperUsers = () => {
     const [hotelRooms, setHotelRooms] = useState({});
     const [loadingRooms, setLoadingRooms] = useState({});
 
-    // OTP Security State
-    const [showOtpModal, setShowOtpModal] = useState(false);
-    const [otpStep, setOtpStep] = useState('request');
-    const [otpInput, setOtpInput] = useState('');
-    const [isOtpLoading, setIsOtpLoading] = useState(false);
-    const [pendingAction, setPendingAction] = useState(null);
-
     // Form State
     const [formData, setFormData] = useState({
         id: null, username: '', email: '', password: '', role: 'user', 
@@ -101,10 +94,7 @@ const SuperUsers = () => {
         if (isEditing && !payload.password) delete payload.password; 
 
         if (isEditing) {
-            setPendingAction({ type: 'UPDATE', payload });
-            setOtpStep('request');
-            setOtpInput('');
-            setShowOtpModal(true);
+            await executeAction({ type: 'UPDATE', payload });
         } else {
             try {
                 await api.post('/users', payload); 
@@ -117,11 +107,12 @@ const SuperUsers = () => {
         }
     };
 
-    const handleDelete = (id) => {
-        setPendingAction({ type: 'DELETE', id });
-        setOtpStep('request');
-        setOtpInput('');
-        setShowOtpModal(true);
+    // NS-22: the old "OTP" was a fixed 123456 shown in an alert and never checked by the server,
+    // so it only looked like a second factor. Deletion now asks for an explicit typed confirmation.
+    const handleDelete = async (id) => {
+        const typed = window.prompt('This permanently deletes the user. Type DELETE to confirm.');
+        if (typed !== 'DELETE') return;
+        await executeAction({ type: 'DELETE', id });
     };
 
     const handleToggleBan = async (user) => {
@@ -133,29 +124,18 @@ const SuperUsers = () => {
         } catch (err) { alert(`Failed to update status.`); }
     };
 
-    const requestOtp = () => {
-        setIsOtpLoading(true);
-        setTimeout(() => { setIsOtpLoading(false); setOtpStep('verify'); alert("SECURITY: Your OTP is 123456"); }, 1500);
-    };
-
-    const verifyAndExecute = async (e) => {
-        e.preventDefault();
-        if (otpInput !== '123456') { alert("Invalid OTP."); return; }
-        setIsOtpLoading(true);
+    const executeAction = async (action) => {
         try {
-            if (pendingAction.type === 'DELETE') {
-                await api.delete(`/users/${pendingAction.id}`);
+            if (action.type === 'DELETE') {
+                await api.delete(`/users/${action.id}`);
                 alert("User deleted.");
-            } else if (pendingAction.type === 'UPDATE') {
-                await api.put(`/users/${pendingAction.payload.id}`, pendingAction.payload);
+            } else if (action.type === 'UPDATE') {
+                await api.put(`/users/${action.payload.id}`, action.payload);
                 alert("User updated.");
                 setShowEditModal(false);
             }
-            setShowOtpModal(false);
-            setPendingAction(null);
             loadUsers();
-        } catch (err) { alert("Operation failed."); } 
-        finally { setIsOtpLoading(false); }
+        } catch (err) { alert("Operation failed: " + (err.response?.data?.message || err.message)); }
     };
 
     const openCreateModal = () => {

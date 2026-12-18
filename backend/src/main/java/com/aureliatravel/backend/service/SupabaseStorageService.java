@@ -1,11 +1,14 @@
 package com.aureliatravel.backend.service;
 
+import com.aureliatravel.backend.security.AuthUserPrincipal;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.util.Locale;
@@ -20,12 +23,6 @@ import java.util.UUID;
 public class SupabaseStorageService {
 
     private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
-    private static final Set<String> ALLOWED_MIME_TYPES = Set.of(
-            "image/jpeg", "image/jpg", "image/png", "image/webp", "image/avif"
-    );
-    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
-            ".jpg", ".jpeg", ".png", ".webp", ".avif"
-    );
 
     private final RestClient restClient;
     private final String supabaseUrl;
@@ -44,34 +41,43 @@ public class SupabaseStorageService {
         this.defaultBucket = defaultBucket;
     }
 
-    public Map<String, Object> uploadMedia(MultipartFile file, String folder) throws IOException {
+    /** Where uploads may go: avatars for everyone, hotel and room media for managers and admins. */
+    static final Set<String> USER_FOLDERS = Set.of("avatars");
+    static final Set<String> MANAGER_FOLDERS = Set.of("hotels", "rooms");
+
+    /**
+     * NS-23: the file type is decided by the file's first bytes, not by the client's MIME type or
+     * name; the storage path is built by the server from the folder kind and the caller's id; and
+     * existing objects are never overwritten.
+     */
+    public Map<String, Object> uploadMedia(MultipartFile file, String folder, AuthUserPrincipal principal) throws IOException {
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+        }
         if (file == null || file.isEmpty()) {
-            throw new IllegalArgumentException("Uploaded file cannot be empty");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Uploaded file cannot be empty");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
-            throw new IllegalArgumentException("Image exceeds maximum allowed size of 5 MB");
+            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "Image exceeds maximum allowed size of 5 MB");
         }
 
-        String original = file.getOriginalFilename() != null ? file.getOriginalFilename() : "upload.jpg";
-        int dotIdx = original.lastIndexOf('.');
-        String extension = dotIdx >= 0 ? original.substring(dotIdx).toLowerCase(Locale.ROOT) : "";
-        if (!ALLOWED_EXTENSIONS.contains(extension)) {
-            throw new IllegalArgumentException(
-                    "Unsupported file extension '" + extension + "'. Allowed image formats: jpg, jpeg, png, webp, avif"
-            );
+        String kind = folder == null || folder.isBlank() ? "avatars" : folder.trim().toLowerCase(Locale.ROOT);
+        if (MANAGER_FOLDERS.contains(kind)) {
+            if (!principal.isManager()) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only hotel managers can upload hotel media");
+            }
+        } else if (!USER_FOLDERS.contains(kind)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown upload folder");
         }
 
-        String rawMime = file.getContentType();
-        String normalizedMime = rawMime == null ? "" : rawMime.split(";")[0].trim().toLowerCase(Locale.ROOT);
-        if (!ALLOWED_MIME_TYPES.contains(normalizedMime)) {
-            throw new IllegalArgumentException(
-                    "Unsupported image MIME type '" + rawMime + "'. SVG, HTML, and script uploads are rejected"
-            );
+        byte[] bytes = file.getBytes();
+        ImageType type = ImageType.sniff(bytes);
+        if (type == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Unsupported file. Allowed image formats: jpg, png, webp, avif");
         }
 
-        String safeName = original.replaceAll("[^a-zA-Z0-9._-]", "_");
-        String prefix = (folder == null || folder.isBlank()) ? "general" : folder.replaceAll("[^a-zA-Z0-9/_-]", "");
-        String objectPath = prefix + "/" + UUID.randomUUID() + "-" + safeName;
+        String objectPath = kind + "/" + principal.getId() + "/" + UUID.randomUUID() + type.extension;
 
         if (supabaseUrl.isBlank() || serviceRoleKey.isBlank()) {
             // Safe placeholder fallback when Supabase Storage credentials are not configured locally
@@ -84,17 +90,15 @@ public class SupabaseStorageService {
         }
 
         String uploadUrl = String.format("%s/storage/v1/object/%s/%s", supabaseUrl, defaultBucket, objectPath);
-        MediaType contentType = file.getContentType() != null
-                ? MediaType.parseMediaType(file.getContentType())
-                : MediaType.APPLICATION_OCTET_STREAM;
+        MediaType contentType = MediaType.parseMediaType(type.mime);
 
         restClient.post()
                 .uri(uploadUrl)
                 .header("Authorization", "Bearer " + serviceRoleKey)
                 .header("apikey", serviceRoleKey)
-                .header("x-upsert", "true")
+                .header("x-upsert", "false")
                 .contentType(contentType)
-                .body(file.getBytes())
+                .body(bytes)
                 .retrieve()
                 .toBodilessEntity();
 
@@ -106,5 +110,43 @@ public class SupabaseStorageService {
                 "path", objectPath,
                 "url", publicUrl
         );
+    }
+
+    /** Image formats recognised from their leading "magic" bytes. */
+    enum ImageType {
+        JPEG("image/jpeg", ".jpg"),
+        PNG("image/png", ".png"),
+        WEBP("image/webp", ".webp"),
+        AVIF("image/avif", ".avif");
+
+        final String mime;
+        final String extension;
+
+        ImageType(String mime, String extension) {
+            this.mime = mime;
+            this.extension = extension;
+        }
+
+        static ImageType sniff(byte[] b) {
+            if (b == null || b.length < 12) {
+                return null;
+            }
+            if ((b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
+                return JPEG;
+            }
+            if ((b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G'
+                    && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A) {
+                return PNG;
+            }
+            if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                    && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+                return WEBP;
+            }
+            if (b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p' && b[8] == 'a' && b[9] == 'v'
+                    && b[10] == 'i' && (b[11] == 'f' || b[11] == 's')) {
+                return AVIF;
+            }
+            return null;
+        }
     }
 }

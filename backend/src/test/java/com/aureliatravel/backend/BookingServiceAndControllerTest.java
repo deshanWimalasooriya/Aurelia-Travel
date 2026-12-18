@@ -241,6 +241,7 @@ class BookingServiceAndControllerTest {
         Booking existing = new Booking();
         existing.setId(500L);
         existing.setRoomId(10L);
+        existing.setHotelId(1L);
         existing.setCheckIn(checkIn);
         existing.setCheckOut(checkOut);
         existing.setRoomCount(2);
@@ -251,9 +252,11 @@ class BookingServiceAndControllerTest {
         RoomAvailability s2 = slot(10L, checkIn.plusDays(1), 0, null);
 
         when(bookingRepository.findById(500L)).thenReturn(Optional.of(existing));
+        when(hotelRepository.findById(1L)).thenReturn(Optional.of(sampleHotel(1L, 50L)));
         when(availabilityRepository.findAndLockForStay(10L, checkIn, checkOut)).thenReturn(List.of(s1, s2));
 
-        Map<String, Object> res = bookingService.updateStatus(500L, "cancelled");
+        AuthUserPrincipal hotelManager = new AuthUserPrincipal(50L, "mgr@aurelia.lk", "HOTEL_MANAGER", "M", "G");
+        Map<String, Object> res = bookingService.updateStatus(500L, "cancelled", hotelManager);
         assertEquals(true, res.get("success"));
         assertEquals("cancelled", existing.getStatus());
         assertEquals(3, s1.getAvailableQuantity());
