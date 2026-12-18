@@ -2,6 +2,14 @@ import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, useMap, Polyline } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
+// Marker images are bundled from the leaflet package instead of fetched from a CDN.
+import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
+import markerIcon from 'leaflet/dist/images/marker-icon.png';
+import markerShadow from 'leaflet/dist/images/marker-shadow.png';
+// Routing machine is served from this site, not unpkg.com: same 3.2.12 build (from node_modules),
+// no third-party script host for a CSP to trust, and nothing that can change underneath us.
+import lrmScriptUrl from 'leaflet-routing-machine/dist/leaflet-routing-machine.js?url';
+import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
 import { 
   BedDouble, Camera, Navigation, Clock, RefreshCw, 
   Trash2, Star, Car, Train, Bike, Footprints, Layers, Sparkles
@@ -12,9 +20,9 @@ import './styles/TripMapVisualizer.css';
 // Fix Leaflet default marker icons for Vite/React
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+  iconRetinaUrl: markerIcon2x,
+  iconUrl: markerIcon,
+  shadowUrl: markerShadow,
 });
 
 // Expose Leaflet globally for UMD plugins like leaflet-routing-machine
@@ -139,20 +147,11 @@ const useLeafletRoutingEngine = () => {
       return;
     }
 
-    // Inject CDN stylesheet if not present
-    if (!document.getElementById('lrm-css-cdn')) {
-      const link = document.createElement('link');
-      link.id = 'lrm-css-cdn';
-      link.rel = 'stylesheet';
-      link.href = 'https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css';
-      document.head.appendChild(link);
-    }
-
-    // Inject CDN script if not present
+    // Load the bundled routing-machine script once (it attaches to the global L).
     if (!document.getElementById('lrm-js-cdn')) {
       const script = document.createElement('script');
       script.id = 'lrm-js-cdn';
-      script.src = 'https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js';
+      script.src = lrmScriptUrl;
       script.async = true;
       script.onload = () => {
         if (window.L && window.L.Routing) {

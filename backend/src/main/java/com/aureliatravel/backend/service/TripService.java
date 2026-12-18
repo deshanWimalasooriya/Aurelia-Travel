@@ -7,6 +7,7 @@ import com.aureliatravel.backend.repository.MlFeedbackLogRepository;
 import com.aureliatravel.backend.repository.SavedTripRepository;
 import com.aureliatravel.backend.repository.TripItemRepository;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,14 @@ import java.util.*;
  */
 @Service
 public class TripService {
+
+    /** NS-28: image URL allow-list; defaults apply when not injected (unit tests). */
+    private ImageUrlPolicy imageUrlPolicy = ImageUrlPolicy.defaults();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setImageUrlPolicy(ImageUrlPolicy imageUrlPolicy) {
+        this.imageUrlPolicy = imageUrlPolicy;
+    }
 
     private static final double GPS_PROXIMITY_RADIUS_KM = 2.5;
 
@@ -54,7 +63,9 @@ public class TripService {
                 ? savedTripRepository.findById(existingId).orElse(new SavedTrip())
                 : new SavedTrip();
 
-        verifyOwnership(trip, principal, "update");
+        if (trip.getId() != null) {
+            verifyOwnership(trip, principal, "update");
+        }
 
         if (principal != null) {
             trip.setUserId(principal.getId());
@@ -115,7 +126,8 @@ public class TripService {
         if (trip.getShareUuid() == null) {
             trip.setShareUuid(UUID.randomUUID());
         }
-        trip.setIsPublic(true);
+        // New trips are shareable by default (entity default); re-saving keeps the owner's choice,
+        // so it no longer silently re-publishes a trip the owner unshared.
         trip = savedTripRepository.save(trip);
 
         List<TripItem> newItems = replaceTripItems(trip.getId(), req.get("days"));
@@ -451,33 +463,86 @@ public class TripService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid share UUID");
         }
         SavedTrip trip = savedTripRepository.findByShareUuid(uuid)
+                .filter(t -> Boolean.TRUE.equals(t.getIsPublic()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shared trip not found"));
         List<TripItem> items = tripItemRepository.findByTripIdOrderByDayNumberAscStopOrderAsc(trip.getId());
-        return Map.of("success", true, "data", hydrateTrip(trip, items));
+        return Map.of("success", true, "data", toPublicView(hydrateTrip(trip, items)));
     }
+
+    /**
+     * Fields that must never appear on a public share link (NS-12): the traveller's live GPS
+     * position and when it was taken, and progress details that reveal where they are now.
+     */
+    static final List<String> PRIVATE_TRIP_FIELDS = List.of(
+            "lastKnownLat", "lastKnownLng", "lastLocationUpdatedAt",
+            "startedAt", "completedAt", "currentStopIndex", "status", "reusedFromTripId"
+    );
+
+    static Map<String, Object> toPublicView(Map<String, Object> hydrated) {
+        Map<String, Object> view = new LinkedHashMap<>(hydrated);
+        PRIVATE_TRIP_FIELDS.forEach(view::remove);
+        return view;
+    }
+
+    /** Makes the trip viewable through its share link and returns the link id. */
+    @Transactional
+    public Map<String, Object> shareTrip(Long id, AuthUserPrincipal principal) {
+        SavedTrip trip = findOwnedTrip(id, principal, "share");
+        if (trip.getShareUuid() == null) {
+            trip.setShareUuid(UUID.randomUUID());
+        }
+        trip.setIsPublic(true);
+        savedTripRepository.save(trip);
+        return Map.of("success", true, "shareUuid", trip.getShareUuid().toString());
+    }
+
+    /** Stops sharing; the old link stops working for good because the id is replaced. */
+    @Transactional
+    public Map<String, Object> unshareTrip(Long id, AuthUserPrincipal principal) {
+        SavedTrip trip = findOwnedTrip(id, principal, "unshare");
+        trip.setIsPublic(false);
+        trip.setShareUuid(UUID.randomUUID());
+        savedTripRepository.save(trip);
+        return Map.of("success", true, "message", "Trip is no longer shared");
+    }
+
+    /** Feedback actions the ranker understands; anything else is rejected (NS-19). */
+    static final Set<String> FEEDBACK_ACTIONS = Set.of("CONFIRMED", "SWAPPED_IN", "SWAPPED_OUT", "DELETED", "VIEWED");
+    static final Set<String> FEEDBACK_ITEM_TYPES = Set.of("TRIP", "PLACE", "HOTEL", "ACTIVITY");
 
     @Transactional
     public Map<String, Object> recordFeedback(Map<String, Object> req, AuthUserPrincipal principal) {
+        // NS-19: feedback trains the ranker, so anonymous callers cannot write it.
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+        }
+        String action = str(req.get("actionType"), "CONFIRMED").toUpperCase();
+        String itemType = str(req.get("itemType"), "TRIP").toUpperCase();
+        if (!FEEDBACK_ACTIONS.contains(action) || !FEEDBACK_ITEM_TYPES.contains(itemType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported feedback type");
+        }
         MlFeedbackLog logEntry = new MlFeedbackLog();
-        if (req.get("tripId") != null && String.valueOf(req.get("tripId")).matches("\\d+")) {
-            logEntry.setTripId(Long.parseLong(String.valueOf(req.get("tripId"))));
+        if (req.get("tripId") != null && String.valueOf(req.get("tripId")).matches("\\d{1,18}")) {
+            Long tripId = Long.parseLong(String.valueOf(req.get("tripId")));
+            // Only attach feedback to the caller's own trip.
+            savedTripRepository.findById(tripId)
+                    .filter(t -> Objects.equals(t.getUserId(), principal.getId()))
+                    .ifPresent(t -> logEntry.setTripId(t.getId()));
         }
-        if (principal != null) {
-            logEntry.setUserId(principal.getId());
-        }
+        logEntry.setUserId(principal.getId());
         logEntry.setDestinationCity(str(req.get("destinationCity"), ""));
-        logEntry.setItemType(str(req.get("itemType"), "TRIP").toUpperCase());
+        logEntry.setItemType(itemType);
         if (req.get("referenceId") != null && String.valueOf(req.get("referenceId")).matches("\\d+")) {
             logEntry.setReferenceId(Long.parseLong(String.valueOf(req.get("referenceId"))));
         }
-        String action = str(req.get("actionType"), "CONFIRMED").toUpperCase();
         logEntry.setActionType(action);
         BigDecimal defaultReward = switch (action) {
             case "CONFIRMED", "SWAPPED_IN" -> new BigDecimal("1.00");
             case "SWAPPED_OUT", "DELETED" -> new BigDecimal("-1.00");
             default -> BigDecimal.ZERO;
         };
-        logEntry.setRewardSignal(decVal(req.get("rewardSignal"), null, defaultReward));
+        BigDecimal reward = decVal(req.get("rewardSignal"), null, defaultReward);
+        logEntry.setRewardSignal(reward.max(BigDecimal.ONE.negate()).min(BigDecimal.ONE));
         if (req.get("contextSnapshot") instanceof Map<?, ?> ctx) {
             logEntry.setContextSnapshot(convertMap(ctx));
         }
@@ -516,7 +581,9 @@ public class TripService {
                         item.setDurationMins(intVal(itemMap.get("durationMins"), 90));
                         item.setEstimatedCostUsd(decVal(itemMap.get("costUSD"), itemMap.get("cost"), decVal(itemMap.get("estimated_cost_usd"), null, BigDecimal.ZERO)));
                         item.setCustomNotes(str(itemMap.get("notes"), str(itemMap.get("custom_notes"), str(itemMap.get("description"), ""))));
-                        item.setImageUrl(str(itemMap.get("image_url"), str(itemMap.get("image"), "")));
+                        // Images come from the client; keep only approved ones, otherwise show none.
+                        String itemImage = imageUrlPolicy.allowedOrNull(str(itemMap.get("image_url"), str(itemMap.get("image"), "")));
+                        item.setImageUrl(itemImage != null ? itemImage : "");
                         newItems.add(item);
                     }
                 }
@@ -648,8 +715,14 @@ public class TripService {
     }
 
     private void verifyOwnership(SavedTrip trip, AuthUserPrincipal principal, String action) {
-        if (trip.getId() != null && principal != null && trip.getUserId() != null
-                && !Objects.equals(trip.getUserId(), principal.getId()) && !principal.isAdmin()) {
+        // Fails closed: no caller, or a trip with no recorded owner, is only open to admins.
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+        }
+        if (principal.isAdmin()) {
+            return;
+        }
+        if (trip.getUserId() == null || !Objects.equals(trip.getUserId(), principal.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to " + action + " this trip");
         }
     }

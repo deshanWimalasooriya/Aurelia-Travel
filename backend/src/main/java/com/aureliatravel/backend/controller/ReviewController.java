@@ -2,6 +2,7 @@ package com.aureliatravel.backend.controller;
 
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.GovernanceService;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,13 +29,14 @@ public class ReviewController {
     }
 
     @GetMapping("/manager")
-    public Map<String, Object> managerReviews() {
-        return Map.of("success", true, "data", governanceService.getPublicReviews());
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> managerReviews(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        return Map.of("success", true, "data", governanceService.getManagerReviews(principal));
     }
 
     @GetMapping("/my-reviews")
-    public Map<String, Object> myReviews() {
-        return Map.of("success", true, "data", governanceService.getPublicReviews());
+    public Map<String, Object> myReviews(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        return Map.of("success", true, "data", governanceService.getMyReviews(principal));
     }
 
     @PostMapping

@@ -8,4 +8,7 @@ import java.util.List;
 public interface ReviewRepository extends JpaRepository<Review, Long> {
     List<Review> findByHotelIdOrderByCreatedAtDesc(Long hotelId);
     List<Review> findTop12ByOrderByCreatedAtDesc();
+    List<Review> findByUserIdOrderByCreatedAtDesc(Long userId);
+    List<Review> findByHotelIdInOrderByCreatedAtDesc(List<Long> hotelIds);
+    boolean existsByBookingId(Long bookingId);
 }

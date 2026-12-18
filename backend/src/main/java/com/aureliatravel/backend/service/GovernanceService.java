@@ -10,6 +10,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.*;
 
 /**
@@ -68,14 +69,83 @@ public class GovernanceService {
         return reviewRepository.findTop12ByOrderByCreatedAtDesc();
     }
 
+    public static final int MAX_REVIEW_LENGTH = 2000;
+
+    /** The caller's own reviews. */
+    public List<Review> getMyReviews(AuthUserPrincipal principal) {
+        return reviewRepository.findByUserIdOrderByCreatedAtDesc(principal.getId());
+    }
+
+    /** Reviews of the caller's hotels (admins: the latest public ones). */
+    public List<Review> getManagerReviews(AuthUserPrincipal principal) {
+        if (principal.isAdmin()) {
+            return getPublicReviews();
+        }
+        List<Long> hotelIds = hotelRepository.findByManagerIdOrderByCreatedAtDesc(principal.getId()).stream()
+                .map(Hotel::getId)
+                .toList();
+        return hotelIds.isEmpty() ? List.of() : reviewRepository.findByHotelIdInOrderByCreatedAtDesc(hotelIds);
+    }
+
+    /**
+     * NS-20: a review needs a finished stay at that hotel (a completed booking, or a confirmed one
+     * whose check-out date has passed), each stay can be reviewed once, and the rating is 1-5.
+     */
     @Transactional
     public Review addReview(Map<String, Object> req, AuthUserPrincipal principal) {
+        Long hotelId = parseId(req.get("hotel_id") != null ? req.get("hotel_id") : req.get("hotelId"));
+        if (hotelId == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "hotel_id is required");
+        }
+        int rating;
+        try {
+            rating = Integer.parseInt(String.valueOf(req.getOrDefault("rating", "")).trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rating must be a whole number from 1 to 5");
+        }
+        if (rating < 1 || rating > 5) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Rating must be a whole number from 1 to 5");
+        }
+        String comment = req.get("comment") == null ? "" : String.valueOf(req.get("comment")).trim();
+        if (comment.length() > MAX_REVIEW_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Review must be at most " + MAX_REVIEW_LENGTH + " characters");
+        }
+
+        LocalDate today = LocalDate.now();
+        // The UI sends the booking being reviewed; it must still be the caller's own finished stay.
+        Long requestedBookingId = parseId(req.get("booking_id") != null ? req.get("booking_id") : req.get("bookingId"));
+        Booking stay = bookingRepository.findByUserIdOrderByCreatedAtDesc(principal.getId()).stream()
+                .filter(b -> requestedBookingId == null || requestedBookingId.equals(b.getId()))
+                .filter(b -> hotelId.equals(b.getHotelId()))
+                .filter(b -> isFinishedStay(b, today))
+                .filter(b -> !reviewRepository.existsByBookingId(b.getId()))
+                .findFirst()
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "You can review a hotel after a completed stay, once per stay"));
+
         Review r = new Review();
-        r.setHotelId(Long.parseLong(String.valueOf(req.get("hotel_id"))));
+        r.setHotelId(hotelId);
         r.setUserId(principal.getId());
-        r.setRating(Integer.parseInt(String.valueOf(req.getOrDefault("rating", 5))));
-        r.setComment(String.valueOf(req.getOrDefault("comment", "")));
+        r.setBookingId(stay.getId());
+        r.setRating(rating);
+        r.setComment(comment);
         return reviewRepository.save(r);
+    }
+
+    static boolean isFinishedStay(Booking booking, LocalDate today) {
+        String status = booking.getStatus() == null ? "" : booking.getStatus().toLowerCase();
+        if ("completed".equals(status)) {
+            return true;
+        }
+        return "confirmed".equals(status) && booking.getCheckOut() != null && !booking.getCheckOut().isAfter(today);
+    }
+
+    private static Long parseId(Object raw) {
+        if (raw == null || !String.valueOf(raw).trim().matches("\\d{1,18}")) {
+            return null;
+        }
+        return Long.parseLong(String.valueOf(raw).trim());
     }
 
     // --- Wishlists ---

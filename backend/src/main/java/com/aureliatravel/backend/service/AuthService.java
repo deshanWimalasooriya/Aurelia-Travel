@@ -4,6 +4,7 @@ import com.aureliatravel.backend.entity.User;
 import com.aureliatravel.backend.repository.UserRepository;
 import com.aureliatravel.backend.security.AttemptLimiter;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import com.aureliatravel.backend.security.JwtService;
 import com.aureliatravel.backend.security.SessionCookies;
 import com.aureliatravel.backend.security.TotpService;
@@ -196,7 +197,7 @@ public class AuthService {
             created.setEmail(email);
             created.setFirstName(truncate(firstName, 100));
             created.setLastName(truncate(lastName.isBlank() ? "User" : lastName, 100));
-            created.setAvatarUrl(picture.startsWith("https://") ? picture : null);
+            created.setAvatarUrl(ImageUrlPolicy.defaults().allowedOrNull(picture));
             created.setGoogleId(sub);
             created.setRole("USER");
             created.setIsVerified(true);
@@ -207,8 +208,8 @@ public class AuthService {
 
         if (user.getGoogleId() == null && !sub.isBlank()) {
             user.setGoogleId(sub);
-            if (user.getAvatarUrl() == null && picture.startsWith("https://")) {
-                user.setAvatarUrl(picture);
+            if (user.getAvatarUrl() == null) {
+                user.setAvatarUrl(ImageUrlPolicy.defaults().allowedOrNull(picture));
             }
             userRepository.save(user);
         }
