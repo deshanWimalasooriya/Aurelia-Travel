@@ -7,7 +7,7 @@ on:
       - "ml-model/**"
       - ".github/workflows/ml-model-cicd.yml"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "dev"]
     paths:
       - "ml-model/**"
       - ".github/workflows/ml-model-cicd.yml"
