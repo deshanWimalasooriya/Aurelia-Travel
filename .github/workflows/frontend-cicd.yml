@@ -21,6 +21,10 @@ jobs:
   build-and-deploy:
     name: Test, Build & Deploy Frontend
     runs-on: ubuntu-latest
+    # The secrets context is not allowed in a step's if:, which made GitHub reject the whole file
+    # (every run failed with 0 jobs). Expose only whether the secret is set; the action reads the value.
+    env:
+      FIREBASE_DEPLOY_CONFIGURED: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
     defaults:
       run:
         working-directory: ./frontend
@@ -52,7 +56,7 @@ jobs:
         run: npm run build
 
       - name: Deploy to Firebase Hosting
-        if: github.event_name != 'pull_request' && secrets.FIREBASE_SERVICE_ACCOUNT != ''
+        if: github.event_name != 'pull_request' && env.FIREBASE_DEPLOY_CONFIGURED == 'true'
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}

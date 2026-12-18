@@ -21,6 +21,10 @@ jobs:
   test-package-deploy:
     name: Test, Package & Deploy Backend
     runs-on: ubuntu-latest
+    # The secrets context is not allowed in a step's if:, which made GitHub reject the whole file
+    # (every run failed with 0 jobs). Expose only whether the secret is set; the value goes to the step.
+    env:
+      DEPLOY_HOOK_CONFIGURED: ${{ secrets.BACKEND_DEPLOY_HOOK_URL != '' }}
     defaults:
       run:
         working-directory: ./backend
@@ -43,5 +47,7 @@ jobs:
         run: mvn -B package -DskipTests
 
       - name: Trigger backend cloud deployment hook
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.BACKEND_DEPLOY_HOOK_URL != ''
-        run: curl -fsSL -X POST "${{ secrets.BACKEND_DEPLOY_HOOK_URL }}"
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && env.DEPLOY_HOOK_CONFIGURED == 'true'
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.BACKEND_DEPLOY_HOOK_URL }}
+        run: curl -fsSL -X POST "$DEPLOY_HOOK_URL"

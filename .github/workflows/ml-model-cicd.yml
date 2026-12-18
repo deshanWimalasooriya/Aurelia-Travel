@@ -21,6 +21,10 @@ jobs:
   test-and-deploy:
     name: Verify, Test & Deploy ML Service
     runs-on: ubuntu-latest
+    # The secrets context is not allowed in a step's if:, which made GitHub reject the whole file
+    # (every run failed with 0 jobs). Expose only whether the secret is set; the value goes to the step.
+    env:
+      DEPLOY_HOOK_CONFIGURED: ${{ secrets.ML_DEPLOY_HOOK_URL != '' }}
     defaults:
       run:
         working-directory: ./ml-model
@@ -48,5 +52,7 @@ jobs:
         run: pytest -v
 
       - name: Trigger ML service cloud deployment hook
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.ML_DEPLOY_HOOK_URL != ''
-        run: curl -fsSL -X POST "${{ secrets.ML_DEPLOY_HOOK_URL }}"
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && env.DEPLOY_HOOK_CONFIGURED == 'true'
+        env:
+          DEPLOY_HOOK_URL: ${{ secrets.ML_DEPLOY_HOOK_URL }}
+        run: curl -fsSL -X POST "$DEPLOY_HOOK_URL"
