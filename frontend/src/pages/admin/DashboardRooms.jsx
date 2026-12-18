@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import './styles/dashboard-rooms.css';
 import { uploadImageDirectly } from '../../services/cloudinaryUpload';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 // --- Rich Text Editor ---
 const SimpleEditor = ({ value, onChange }) => {
@@ -25,7 +26,7 @@ const SimpleEditor = ({ value, onChange }) => {
         if (editorRef.current) {
             const currentHTML = editorRef.current.innerHTML;
             if (value !== currentHTML && !isLocked.current) {
-                editorRef.current.innerHTML = value || "";
+                editorRef.current.innerHTML = sanitizeHtml(value);
             }
         }
     }, [value]);

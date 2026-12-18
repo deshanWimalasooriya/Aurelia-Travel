@@ -11,6 +11,7 @@ import { useUser } from '../context/userContext';
 import { useWishlist } from '../context/WishlistContext'; 
 import ImageGallery from '../components/ui/ImageGallery'; 
 import HotelDetailsSkeleton from '../components/ui/HotelDetailsSkeleton'; 
+import { sanitizeHtml } from '../utils/sanitizeHtml';
 import './styles/HotelDetails.css';
 
 const HotelDetails = () => {
@@ -685,7 +686,7 @@ const handleReserve = () => {
                                       </div>
                                   )}
                                   {viewingRoom.description && (
-                                      <div className="room-modal-description fallback-desc" dangerouslySetInnerHTML={{ __html: viewingRoom.description }} style={{ borderTop: 'none', paddingTop: viewingRoom.custom_features ? '16px' : '10px', marginTop: 0 }} />
+                                      <div className="room-modal-description fallback-desc" dangerouslySetInnerHTML={{ __html: sanitizeHtml(viewingRoom.description) }} style={{ borderTop: 'none', paddingTop: viewingRoom.custom_features ? '16px' : '10px', marginTop: 0 }} />
                                   )}
                               </div>
                           )}

@@ -17,6 +17,7 @@ import { uploadImageDirectly } from '../../services/cloudinaryUpload';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
+import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -33,7 +34,7 @@ const SimpleEditor = ({ value, onChange }) => {
     useEffect(() => {
         if (editorRef.current) {
             const currentHTML = editorRef.current.innerHTML;
-            if (value !== currentHTML && !isLocked.current) editorRef.current.innerHTML = value || "";
+            if (value !== currentHTML && !isLocked.current) editorRef.current.innerHTML = sanitizeHtml(value);
         }
     }, [value]);
     const handleInput = (e) => { isLocked.current = true; onChange(e.currentTarget.innerHTML); };
