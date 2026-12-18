@@ -25,10 +25,8 @@ const DashboardOverview = () => {
   useEffect(() => {
     const fetchOverview = async () => {
       try {
-        const token = localStorage.getItem('token');
         const res = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/finance/overview`, {
-          withCredentials: true,
-          headers: { 'Authorization': `Bearer ${token}` }
+          withCredentials: true
         });
 
         if (res.data.success) {

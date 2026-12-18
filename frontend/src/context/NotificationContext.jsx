@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import api, { toArray } from '../services/api';
 import { useUser } from './userContext';
-import { subscribeToPostgresInserts } from "../services/supabaseRealtime";
+import { usePolling } from '../hooks/usePolling';
 
 const NotificationContext = createContext();
 
@@ -27,18 +27,10 @@ export const NotificationProvider = ({ children }) => {
     if (!user?.id) return;
 
     fetchNotifications();
-
-    const channel = subscribeToPostgresInserts({
-      table: 'notifications',
-      filter: `user_id=eq.${user.id}`,
-      onInsert: (newNotif) => {
-        setNotifications(prev => [newNotif, ...prev]);
-        setUnreadCount(prev => prev + 1);
-      },
-    });
-
-    return () => channel.unsubscribe();
   }, [user?.id]);
+
+  // New notifications come from the API, which only returns the caller's own (NS-02, NS-29).
+  usePolling(fetchNotifications, 30000, Boolean(user?.id));
 
   const markAsRead = async (id) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: 1 } : n));

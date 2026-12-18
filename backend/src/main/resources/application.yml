@@ -46,6 +46,8 @@ aurelia:
     cookie-name: ${JWT_COOKIE_NAME:token}
     # .env.example documents COOKIE_SECURE; JWT_COOKIE_SECURE is kept for older setups.
     cookie-secure: ${COOKIE_SECURE:${JWT_COOKIE_SECURE:false}}
+    # Lax (default) when frontend and API share a site; None (needs COOKIE_SECURE=true) when they don't.
+    cookie-same-site: ${COOKIE_SAME_SITE:Lax}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   ml:

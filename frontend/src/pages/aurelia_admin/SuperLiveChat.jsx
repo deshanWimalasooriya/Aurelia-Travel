@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
-import { subscribeToPostgresInserts } from "../../services/supabaseRealtime";
+import { keepIfUnchanged, usePolling } from '../../hooks/usePolling';
 import { Search, Send, User, CheckCheck, MessageCircle } from 'lucide-react';
 import './styles/super-live-chat.css';
 
@@ -9,10 +9,9 @@ const SuperLiveChat = () => {
     const [selectedUser, setSelectedUser] = useState(null);
     const [messages, setMessages] = useState([]);
     const [replyText, setReplyText] = useState("");
-    const [socket, setSocket] = useState(null);
     
     const messagesEndRef = useRef(null);
-    // ✅ FIX: Use a ref so the socket doesn't disconnect when switching users
+    // Ref so polling callbacks always see the currently open conversation
     const selectedUserRef = useRef(selectedUser);
 
     useEffect(() => {
@@ -21,26 +20,20 @@ const SuperLiveChat = () => {
 
     useEffect(() => {
         fetchActiveChats();
-        
-        // ✅ Initialize Supabase Realtime ONCE
-        const channel = subscribeToPostgresInserts({
-            table: 'chat_messages',
-            onInsert: (msg) => {
-                fetchActiveChats(); // Instantly bumps the user to the top of the sidebar
-
-                // Only append the message if the admin is currently viewing that exact user
-                setMessages(prev => {
-                    if (selectedUserRef.current && msg.user_id === selectedUserRef.current.user_id) {
-                        return [...prev, msg];
-                    }
-                    return prev;
-                });
-            }
-        });
-        setSocket(channel);
-
-        return () => channel.unsubscribe();
     }, []);
+
+    // Updates come from the admin-only chat API instead of a public Realtime feed (NS-02).
+    const refreshOpenConversation = async () => {
+        const current = selectedUserRef.current;
+        if (!current) return;
+        const res = await api.get(`/chat?userId=${current.user_id}`);
+        // Ignore a late response for a conversation the admin has already left.
+        if (res.data?.success && selectedUserRef.current?.user_id === current.user_id) {
+            setMessages(prev => keepIfUnchanged(prev, res.data.data));
+        }
+    };
+    usePolling(fetchActiveChats, 10000);
+    usePolling(refreshOpenConversation, 5000, Boolean(selectedUser));
 
     // Scroll to bottom on new message
     useEffect(() => {

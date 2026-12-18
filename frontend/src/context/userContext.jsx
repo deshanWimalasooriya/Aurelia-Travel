@@ -1,6 +1,7 @@
 import { createContext, useState, useEffect, useContext } from 'react'
 import axios from 'axios'
 import { normalizeUser, validateStoredAuth } from '../utils/normalizeUser'
+import { clearAccessToken } from '../services/authToken'
 
 const UserContext = createContext();
 
@@ -13,10 +14,7 @@ export const UserProvider = ({ children }) => {
 
   const fetchUser = async () => {
     try {
-      const token = localStorage.getItem('token');
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const response = await axios.get(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/auth/me`, {
-        headers,
         withCredentials: true
       });
       
@@ -44,7 +42,7 @@ export const UserProvider = ({ children }) => {
   const clearUser = () => {
     setUser(null);
     localStorage.removeItem('user');
-    localStorage.removeItem('token');
+    clearAccessToken();
   };
 
   useEffect(() => {

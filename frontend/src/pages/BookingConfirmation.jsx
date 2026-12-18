@@ -15,7 +15,7 @@ const BookingConfirmation = () => {
     try {
         const savedDraftRaw = localStorage.getItem('incompleteBooking');
         if (savedDraftRaw) savedDraft = JSON.parse(savedDraftRaw);
-    } catch (err) {
+    } catch {
         localStorage.removeItem('incompleteBooking'); // Clear it if corrupted
     }
 
@@ -53,11 +53,6 @@ const BookingConfirmation = () => {
         if (!bookingDetails) navigate('/hotel-showcase');
     }, [bookingDetails, navigate]);
 
-    // 5. THE EARLY RETURN: Stops the page from crashing while it redirects
-    if (!bookingDetails) {
-        return <div style={{ padding: '100px', textAlign: 'center' }}>Redirecting...</div>;
-    }
-
     // Guest Details Form State (Pre-filled if user is logged in)
     const [guestDetails, setGuestDetails] = useState({
         firstName: user?.first_name || '',
@@ -83,7 +78,11 @@ const BookingConfirmation = () => {
         }
     }, [user]);
 
-    if (!bookingDetails) return null;
+    // 5. Early return while the redirect above runs. It must come after every hook: returning
+    // before some of them changes the hook order between renders and React throws.
+    if (!bookingDetails) {
+        return <div style={{ padding: '100px', textAlign: 'center' }}>Redirecting...</div>;
+    }
     const { hotel, room, dates, guests, roomQty, totalPrice } = bookingDetails;
 
     // STEP 2: Save as Incomplete
