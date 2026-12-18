@@ -3,6 +3,8 @@ package com.aureliatravel.backend.service;
 import com.aureliatravel.backend.entity.*;
 import com.aureliatravel.backend.repository.*;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import org.jsoup.Jsoup;
+import org.jsoup.safety.Safelist;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,18 +66,60 @@ public class HotelService {
                 .toList();
     }
 
-    public Map<String, Object> getHotelDetails(Long id) {
-        Hotel hotel = hotelRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+    public static final Set<String> HOTEL_STATUSES = Set.of("pending", "approved", "rejected");
+
+    /**
+     * Public hotel page. Pending, rejected or deactivated hotels are visible only to their own
+     * manager and admins; everyone else gets 404 (NS-24).
+     */
+    public Map<String, Object> getHotelDetails(Long id, AuthUserPrincipal principal) {
+        Hotel hotel = findVisibleHotel(id, principal);
         Map<String, Object> map = toHotelSummary(hotel);
-        map.put("rooms", getRoomsByHotel(id));
+        map.put("rooms", activeRooms(id));
         return map;
     }
 
-    public List<Map<String, Object>> getRoomsByHotel(Long hotelId) {
+    public List<Map<String, Object>> getRoomsByHotel(Long hotelId, AuthUserPrincipal principal) {
+        findVisibleHotel(hotelId, principal);
+        return activeRooms(hotelId);
+    }
+
+    private List<Map<String, Object>> activeRooms(Long hotelId) {
         return roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(hotelId).stream()
                 .map(this::toRoomMap)
                 .toList();
+    }
+
+    private Hotel findVisibleHotel(Long id, AuthUserPrincipal principal) {
+        Hotel hotel = hotelRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        if (!isPubliclyVisible(hotel) && !canManage(hotel, principal)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found");
+        }
+        return hotel;
+    }
+
+    public static boolean isPubliclyVisible(Hotel hotel) {
+        return Boolean.TRUE.equals(hotel.getIsActive()) && "approved".equalsIgnoreCase(hotel.getStatus());
+    }
+
+    /** Owner of the hotel or an admin. Every hotel/room mutation must pass this check. */
+    public static boolean canManage(Hotel hotel, AuthUserPrincipal principal) {
+        return principal != null && (principal.isAdmin() || Objects.equals(hotel.getManagerId(), principal.getId()));
+    }
+
+    /** Admin moderation: the only way a manager-created hotel becomes public (NS-24). */
+    @Transactional
+    public Map<String, Object> updateHotelStatus(Long id, String requestedStatus) {
+        String status = requestedStatus == null ? "" : requestedStatus.trim().toLowerCase();
+        if (!HOTEL_STATUSES.contains(status)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status must be one of pending, approved, rejected");
+        }
+        Hotel hotel = hotelRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        hotel.setStatus(status);
+        hotel = hotelRepository.save(hotel);
+        return Map.of("success", true, "data", toHotelSummary(hotel));
     }
 
     private Map<String, Object> toRoomMap(Room r) {
@@ -151,7 +195,7 @@ public class HotelService {
     public Map<String, Object> updateHotel(Long id, Map<String, Object> req, AuthUserPrincipal principal) {
         Hotel hotel = hotelRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
-        if (principal != null && !principal.isAdmin() && !Objects.equals(hotel.getManagerId(), principal.getId())) {
+        if (!canManage(hotel, principal)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not owner of hotel");
         }
         applyHotelFields(hotel, req);
@@ -170,16 +214,40 @@ public class HotelService {
         hotelRepository.save(hotel);
     }
 
+    static final BigDecimal MAX_ROOM_PRICE = new BigDecimal("1000000");
+    static final int MAX_DESCRIPTION_LENGTH = 5000;
+
+    /**
+     * Adds a room to a hotel the caller manages (NS-04). Numbers are range-checked and the
+     * description is reduced to a small set of formatting tags, so it can't carry script (NS-05).
+     */
     @Transactional
-    public Room createRoom(Long hotelId, Map<String, Object> req) {
+    public Room createRoom(Long hotelId, Map<String, Object> req, AuthUserPrincipal principal) {
+        Hotel hotel = hotelRepository.findById(hotelId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        if (!canManage(hotel, principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not owner of hotel");
+        }
+
+        BigDecimal price = parseDecimal(req.getOrDefault("price_per_night", "95.00"), "price_per_night");
+        if (price.signum() <= 0 || price.compareTo(MAX_ROOM_PRICE) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "price_per_night must be between 0 and 1,000,000");
+        }
+        int maxGuests = parseIntInRange(req.getOrDefault("max_guests", 2), "max_guests", 1, 50);
+        int quantity = parseIntInRange(req.getOrDefault("total_quantity", 5), "total_quantity", 1, 500);
+        String name = String.valueOf(req.getOrDefault("name", "Deluxe Suite")).trim();
+        if (name.isBlank() || name.length() > 150) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "name must be 1-150 characters");
+        }
+
         Room room = new Room();
-        room.setHotelId(hotelId);
-        room.setName(String.valueOf(req.getOrDefault("name", "Deluxe Suite")));
-        room.setRoomType(String.valueOf(req.getOrDefault("room_type", "Deluxe")));
-        room.setDescription(req.get("description") != null ? String.valueOf(req.get("description")) : "");
-        room.setPricePerNight(new BigDecimal(String.valueOf(req.getOrDefault("price_per_night", "95.00"))));
-        room.setMaxGuests(Integer.parseInt(String.valueOf(req.getOrDefault("max_guests", 2))));
-        room.setTotalQuantity(Integer.parseInt(String.valueOf(req.getOrDefault("total_quantity", 5))));
+        room.setHotelId(hotel.getId());
+        room.setName(name);
+        room.setRoomType(truncate(String.valueOf(req.getOrDefault("room_type", "Deluxe")), 80));
+        room.setDescription(sanitizeRichText(req.get("description")));
+        room.setPricePerNight(price);
+        room.setMaxGuests(maxGuests);
+        room.setTotalQuantity(quantity);
         room = roomRepository.save(room);
 
         LocalDate today = LocalDate.now();
@@ -262,6 +330,41 @@ public class HotelService {
         map.put("is_active", h.getIsActive());
         map.put("commission_rate", h.getCommissionRate());
         return map;
+    }
+
+    /** Keeps basic formatting (bold, lists, links with safe protocols); drops scripts, styles and event handlers. */
+    static String sanitizeRichText(Object raw) {
+        if (raw == null) return "";
+        String text = String.valueOf(raw);
+        if (text.length() > MAX_DESCRIPTION_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
+        }
+        return Jsoup.clean(text, Safelist.basic());
+    }
+
+    private static BigDecimal parseDecimal(Object raw, String field) {
+        try {
+            return new BigDecimal(String.valueOf(raw).trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid number for " + field);
+        }
+    }
+
+    private static int parseIntInRange(Object raw, String field, int min, int max) {
+        int value;
+        try {
+            value = Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid integer for " + field);
+        }
+        if (value < min || value > max) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be between " + min + " and " + max);
+        }
+        return value;
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 
     private void applyHotelFields(Hotel h, Map<String, Object> req) {

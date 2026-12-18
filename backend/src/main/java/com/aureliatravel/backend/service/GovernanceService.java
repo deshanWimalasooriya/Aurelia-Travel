@@ -124,12 +124,14 @@ public class GovernanceService {
         notificationRepository.saveAll(list);
     }
 
+    /** Marks one of the caller's own notifications read; other users' ids look like missing ones (NS-29). */
     @Transactional
-    public void markNotificationRead(Long id) {
-        notificationRepository.findById(id).ifPresent(n -> {
-            n.setIsRead(true);
-            notificationRepository.save(n);
-        });
+    public void markNotificationRead(Long id, AuthUserPrincipal principal) {
+        Notification n = notificationRepository.findById(id)
+                .filter(found -> principal != null && Objects.equals(found.getUserId(), principal.getId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Notification not found"));
+        n.setIsRead(true);
+        notificationRepository.save(n);
     }
 
     // --- Support & Chat ---
