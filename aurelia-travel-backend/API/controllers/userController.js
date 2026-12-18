@@ -2,20 +2,34 @@ const userModel = require('../models/userModel');
 const bookingModel = require('../models/bookingModel'); // Needed for Dashboard
 const logService = require('../services/logService');
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken');
-const config = require('../../config/env');
+const { toPublicUser } = require('../utils/serializers');
+const { issueSession } = require('../services/sessionService');
 
-// 1. GET USER (Admin or Self)
+// 1a. GET CURRENT USER
+exports.getMe = async (req, res) => {
+    try {
+        const user = await userModel.findById(req.user.userId);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        res.json({ success: true, data: toPublicUser(user) });
+    } catch (err) {
+        console.error('getMe error:', err);
+        res.status(500).json({ success: false, message: 'Could not load profile' });
+    }
+};
+
+// 1b. GET USER BY ID (self or admin only, never secrets) (SEC-02)
 exports.getUserById = async (req, res) => {
     try {
+        const isSelf = Number(req.params.id) === req.user.userId;
+        if (!isSelf && req.user.role !== 'admin') {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
         const user = await userModel.findById(req.params.id);
-        if (!user) return res.status(404).json({ message: 'User not found' });
-        
-        // Security: Don't show hash
-        delete user.password;
-        res.json(user);
+        if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+        res.json({ success: true, data: toPublicUser(user) });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('getUserById error:', err);
+        res.status(500).json({ success: false, message: 'Could not load user' });
     }
 };
 
@@ -83,7 +97,7 @@ exports.updateUser = async (req, res) => {
             }
         }
 
-        res.status(200).json({ success: true, message: 'Profile updated', data: updatedUser });
+        res.status(200).json({ success: true, message: 'Profile updated', data: toPublicUser(updatedUser) });
 
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -117,31 +131,27 @@ exports.getTravelerDashboard = async (req, res) => {
     }
 };
 
-// 4. MANAGER UPGRADE (Preserved)
-// 4. MANAGER UPGRADE (Updated to issue a new token)
+// 4. MANAGER UPGRADE (traveller -> hotel_manager when listing a property)
 exports.upgradeToManager = async (req, res) => {
     try {
-        const userId = req.user.userId;
-        await userModel.update(userId, { role: 'hotel_manager' }); 
+        const { userId, role } = req.user;
+        let user = await userModel.findById(userId);
+        // SEC-14: self-service upgrade needs a verified email. New hotels still
+        // need super-admin approval before they go live (hotels.is_active).
+        if (role === 'user' && !user.is_verified) {
+            return res.status(403).json({ success: false, message: 'Please verify your email before becoming a hotel manager.' });
+        }
+        // Only travellers are upgraded; never downgrade an admin (role is read from the DB).
+        if (role === 'user') {
+            await userModel.update(userId, { role: 'hotel_manager' });
+            user = await userModel.findById(userId);
+        }
+        issueSession(res, user); // refresh the cookie so the token matches the new role
 
-        // 1. Generate a brand new token with the new role
-        const token = jwt.sign(
-            { userId: userId, email: req.user.email, role: 'hotel_manager' },
-            config.jwt.secret,
-            { expiresIn: '24h' }
-        );
-
-        // 2. Set the new token in the user's browser cookie
-        res.cookie('token', token, {
-            httpOnly: true,
-            secure: false, // Make sure this is false for localhost development
-            sameSite: 'lax',
-            maxAge: 24 * 60 * 60 * 1000 // 1 Day
-        });
-
-        res.status(200).json({ success: true, message: 'Upgraded to Hotel Manager', role: 'hotel_manager' });
+        res.status(200).json({ success: true, message: 'Upgraded to Hotel Manager', role: user.role });
     } catch (err) {
-        res.status(500).json({ error: err.message });
+        console.error('upgradeToManager error:', err);
+        res.status(500).json({ success: false, message: 'Upgrade failed' });
     }
 };
 

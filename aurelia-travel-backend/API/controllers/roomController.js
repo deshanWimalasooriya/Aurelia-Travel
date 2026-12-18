@@ -1,5 +1,14 @@
 const roomModel = require('../models/roomModel');
 const hotelModel = require('../models/hotelModel');
+const { canManageHotel, pick } = require('../utils/ownership');
+
+// Columns a hotel manager may change on a room. hotel_id is handled separately.
+const ROOM_EDITABLE_FIELDS = [
+    'title', 'room_type', 'description', 'base_price_per_night', 'total_quantity',
+    'max_adults', 'max_children', 'capacity', 'size_sqm', 'view_type', 'bed_type',
+    'has_breakfast', 'is_refundable', 'smoking_allowed', 'main_image', 'is_active',
+    'bathroom_type', 'custom_features', 'room_amenities', 'bathroom_amenities',
+];
 
 // 1. PUBLIC ROUTES
 exports.getAllRooms = async (req, res) => {
@@ -116,13 +125,33 @@ exports.updateRoom = async (req, res) => {
         
         // 2. Verify Ownership
         const hotel = await hotelModel.getById(room.hotel_id);
-        if (req.user.role !== 'admin' && String(hotel.manager_id) !== String(req.user.userId)) {
+        if (!canManageHotel(req.user, hotel)) {
             return res.status(403).json({ message: "Access denied" });
         }
 
-        // 3. Prepare Data
+        // 3. Prepare Data: allow-listed columns only, never the raw body (SEC-10)
         const { images, ...rest } = req.body;
-        const roomData = { ...rest };
+        const roomData = pick(rest, ROOM_EDITABLE_FIELDS);
+
+        // Moving a room is allowed only into another hotel the caller manages.
+        if (rest.hotel_id !== undefined && String(rest.hotel_id) !== String(room.hotel_id)) {
+            const target = await hotelModel.getById(rest.hotel_id);
+            if (!canManageHotel(req.user, target)) {
+                return res.status(403).json({ message: "Access denied" });
+            }
+            roomData.hotel_id = target.id;
+        }
+
+        // JSON columns: store arrays/objects as JSON text.
+        for (const key of ['room_amenities', 'bathroom_amenities']) {
+            if (roomData[key] !== undefined && typeof roomData[key] !== 'string') {
+                roomData[key] = JSON.stringify(roomData[key]);
+            }
+        }
+
+        if (Object.keys(roomData).length === 0 && !(images && images.length)) {
+            return res.status(400).json({ message: "No valid fields to update" });
+        }
 
         // Convert booleans
         if (roomData.has_breakfast !== undefined) roomData.has_breakfast = roomData.has_breakfast ? 1 : 0;
@@ -140,9 +169,9 @@ exports.updateRoom = async (req, res) => {
         
         res.json({ success: true, message: "Room updated successfully" });
 
-    } catch (err) { 
-        console.error(err);
-        res.status(500).json({ error: err.message }); 
+    } catch (err) {
+        console.error('updateRoom failed:', err);
+        res.status(500).json({ success: false, message: "Could not update room" });
     }
 };
 
@@ -154,13 +183,15 @@ exports.deleteRoom = async (req, res) => {
         if(!room) return res.status(404).json({message: "Room not found"});
 
         const hotel = await hotelModel.getById(room.hotel_id);
-        
-        if (req.user.role !== 'admin' && String(hotel.manager_id) !== String(req.user.userId)) {
+        if (!canManageHotel(req.user, hotel)) {
             return res.status(403).json({ message: "Access denied" });
         }
 
         await roomModel.deleteRoom(req.params.id);
         res.json({ success: true, message: "Deleted" });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) {
+        console.error('deleteRoom failed:', err);
+        res.status(500).json({ success: false, message: "Could not delete room" });
+    }
 };
 

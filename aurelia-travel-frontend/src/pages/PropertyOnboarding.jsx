@@ -301,7 +301,7 @@ export default function PropertyOnboarding() {
 
         } catch (err) {
             console.error(err);
-            alert("Launch failed.");
+            alert(err.response?.data?.message || "Launch failed.");
         } finally {
             setIsSubmitting(false);
         }

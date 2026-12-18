@@ -42,16 +42,20 @@ exports.addReply = (reviewId, replyText) => {
         });
 };
 
-// SECURITY: Ensure user actually stayed there
-exports.canUserReview = async (userId, bookingId) => {
-    // In dev mode, you might want to relax 'completed' status if testing manually
-    // But logically, only 'completed' bookings should be reviewable.
-    const booking = await knex('bookings')
-        .where({ id: bookingId, user_id: userId }) 
-        // .where('status', 'completed') // Uncomment this for strict production rule
+// SECURITY (SEC-11): the caller's own booking, for a stay that has ended:
+// 'completed', or 'confirmed' with check-out today or earlier.
+// Returns { id, hotel_id } or undefined.
+exports.getReviewableBooking = (userId, bookingId) => {
+    const today = new Date().toISOString().slice(0, 10);
+    return knex('bookings')
+        .select('id', 'hotel_id')
+        .where({ id: bookingId, user_id: userId })
+        .andWhere((q) => q.where('status', 'completed')
+            .orWhere((q2) => q2.where('status', 'confirmed').andWhere('check_out', '<=', today)))
         .first();
-    return !!booking;
 };
+
+exports.findById = (id) => knex('reviews').where({ id }).first();
 
 // CHECK IF REVIEW EXISTS (Prevent duplicates)
 exports.hasReview = async (userId, bookingId) => {

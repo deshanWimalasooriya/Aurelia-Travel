@@ -1,34 +1,52 @@
 const jwt = require('jsonwebtoken');
 const config = require('../../config/env');
+const db = require('../../config/db');
+const { clearSession } = require('../services/sessionService');
+
+/**
+ * Resolve a session token to the user's CURRENT identity, or null.
+ * The token only proves who the user is; role and active status come from
+ * the database so bans and role changes apply immediately (SEC-15).
+ * Shared by HTTP middleware and Socket.io authentication.
+ */
+async function resolveSession(token) {
+  if (!token) return null;
+  let decoded;
+  try {
+    decoded = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] });
+  } catch {
+    return null;
+  }
+  const user = await db('users')
+    .where({ id: decoded.userId })
+    .first('id', 'email', 'role', 'is_active');
+  if (!user || !user.is_active) return null;
+  return { userId: user.id, email: user.email, role: user.role };
+}
+exports.resolveSession = resolveSession;
 
 // 1. VERIFY TOKEN (The Guard)
-exports.verifyToken = (req, res, next) => {
+exports.verifyToken = async (req, res, next) => {
+  // Several routers apply verifyToken twice (app-level + route-level); verify once.
+  if (req.user && req.sessionVerified) return next();
   try {
-    // ✅ AUTO-DETECT: Check Cookie first (Best Practice), then Header (Fallback)
+    // Cookie first; Authorization: Bearer as a fallback for API clients.
     const token = req.cookies.token || req.headers.authorization?.split(' ')[1];
-
     if (!token) {
-      return res.status(401).json({ 
-        success: false, 
-        message: 'Access denied. Please login.' 
-      });
+      return res.status(401).json({ success: false, message: 'Access denied. Please login.' });
     }
 
-    // Verify
-    const decoded = jwt.verify(
-      token, 
-      config.jwt.secret,
-      { algorithms: ['HS256'] }
-    );
+    const user = await resolveSession(token);
+    if (!user) {
+      clearSession(res);
+      return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+    }
 
-    // Attach user info to request (id, role, email)
-    req.user = decoded;
+    req.user = user; // { userId, email, role }
+    req.sessionVerified = true;
     next();
-
   } catch (err) {
-    // If cookie is invalid, clear it
-    res.clearCookie('token'); 
-    return res.status(401).json({ success: false, message: 'Invalid or expired session.' });
+    next(err);
   }
 };
 

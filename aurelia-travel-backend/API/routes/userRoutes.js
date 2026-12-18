@@ -5,7 +5,7 @@ const walletController = require('../controllers/walletController'); // ✨ NEW
 const { verifyToken, checkRole } = require('../middleware/authMiddleware');
 
 // 1. Specific User Routes
-router.get('/me', verifyToken, userController.getUserById); // Or getCurrentUser
+router.get('/me', verifyToken, userController.getMe);
 router.get('/dashboard', verifyToken, userController.getTravelerDashboard); // ✨ NEW
 router.put('/upgrade-to-manager', verifyToken, userController.upgradeToManager);
 

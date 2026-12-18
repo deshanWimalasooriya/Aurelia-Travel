@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
-const jwt = require('jsonwebtoken'); // Declared ONLY ONCE here
 const config = require('../../config/env');
+const { toPublicUser } = require('../utils/serializers');
+const { issueSession, clearSession, issuePreAuth, readPreAuth, clearPreAuth } = require('../services/sessionService');
 const crypto = require('crypto');
 const speakeasy = require('speakeasy');
 const qrcode = require('qrcode');
@@ -12,7 +13,7 @@ const emailService = require('../services/emailService');
 const connection = require('../../config/db'); // Your Knex instance
 
 // Initialize the Google Client
-const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const client = new OAuth2Client(config.googleClientId);
 
 
 // ==========================================
@@ -64,9 +65,14 @@ exports.resendVerificationEmail = async (req, res) => {
 // ==========================================
 exports.register = async (req, res) => {
   try {
-    const { username, email, password, role, first_name, last_name } = req.body;
+    // `role` is deliberately NOT read from the body: public sign-up always
+    // creates a traveller. Other roles are granted by an admin (SEC-01).
+    const { username, email, password, first_name, last_name } = req.body;
     if (!username || !email || !password) return res.status(400).json({ success: false, message: 'Missing fields' });
-    
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const verificationToken = crypto.randomBytes(32).toString('hex');
     
@@ -74,7 +80,7 @@ exports.register = async (req, res) => {
       username,
       email,
       password: hashedPassword,
-      role: role || 'user',
+      role: 'user',
       first_name,
       last_name,
       is_active: true,
@@ -140,11 +146,16 @@ exports.login = async (req, res) => {
   try {
     const { email, password } = req.body;
     
-    const user = await userModel.findByEmail(email);
-    if (!user) {
+    if (typeof email !== 'string' || typeof password !== 'string') {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
-    
+
+    const user = await userModel.findByEmail(email);
+    // Google-only accounts have no password hash; bcrypt would throw on null.
+    if (!user || !user.password) {
+        return res.status(401).json({ success: false, message: 'Invalid credentials' });
+    }
+
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
         return res.status(401).json({ success: false, message: 'Invalid credentials' });
@@ -155,26 +166,17 @@ exports.login = async (req, res) => {
     }
     
     if (user.is_two_factor_enabled) {
-        return res.status(200).json({ 
+        // No session yet: only a 5-minute proof that the password was correct.
+        issuePreAuth(res, user);
+        return res.status(200).json({
              success: true, 
              requires2FA: true,
              message: "Two-factor authentication required" 
          });
     }
     
-    const token = jwt.sign(
-      { userId: user.id, email: user.email, role: user.role },
-      config.jwt.secret,
-      { expiresIn: '24h' }
-    );
-    
-    res.cookie('token', token, {
-      httpOnly: true, 
-      secure: false, 
-      sameSite: 'lax',
-      maxAge: 24 * 60 * 60 * 1000 
-     });
-     
+    issueSession(res, user);
+
     res.json({
       success: true,
       message: 'Login successful',
@@ -194,7 +196,7 @@ exports.login = async (req, res) => {
 };
 
 exports.logout = (req, res) => {
-  res.clearCookie('token');
+  clearSession(res);
   res.json({ success: true, message: 'Logged out successfully' });
 };
 
@@ -203,10 +205,7 @@ exports.getCurrentUser = async (req, res) => {
     const user = await userModel.findById(req.user.userId);
     if (!user) return res.status(404).json({ message: 'User not found' });
     
-    const { password, ...safeUser } = user;
-    safeUser.is_verified = !!safeUser.is_verified; 
-    
-    res.json({ success: true, data: safeUser });
+    res.json({ success: true, data: toPublicUser(user) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -222,7 +221,7 @@ exports.googleLogin = async (req, res) => {
 
         const ticket = await client.verifyIdToken({
             idToken: token,
-            audience: process.env.GOOGLE_CLIENT_ID,
+            audience: config.googleClientId,
         });
 
         const payload = ticket.getPayload();
@@ -246,18 +245,11 @@ exports.googleLogin = async (req, res) => {
             user = await connection('users').where({ id: newUserId }).first();
         }
 
-        const appToken = jwt.sign(
-            { userId: user.id, email: user.email, role: user.role },
-            config.jwt.secret,
-            { expiresIn: '7d' }
-        );
+        if (!user.is_active) {
+            return res.status(403).json({ success: false, message: 'Account is deactivated' });
+        }
 
-        res.cookie('token', appToken, {
-            httpOnly: true,
-            secure: process.env.NODE_ENV === 'production',
-            sameSite: 'strict',
-            maxAge: 7 * 24 * 60 * 60 * 1000 // 7 days
-        });
+        issueSession(res, user);
 
         return res.status(200).json({
             success: true,
@@ -331,33 +323,28 @@ exports.verifyAndEnable2FA = async (req, res) => {
 
 exports.verify2FALogin = async (req, res) => {
     try {
-        const { email, token } = req.body; 
-        const user = await userModel.findByEmail(email);
-        
-        if (!user) return res.status(404).json({ success: false, message: "User not found" });
-        
+        // The user is identified by the pre-auth cookie from the password step,
+        // never by the request body (SEC-07). `email` is ignored on purpose.
+        const { token } = req.body;
+        const userId = readPreAuth(req);
+        const user = userId ? await userModel.findById(userId) : null;
+
+        if (!user || !user.is_active || !user.is_two_factor_enabled || !user.two_factor_secret || typeof token !== 'string') {
+            return res.status(401).json({ success: false, message: "Your sign-in session expired. Please sign in again." });
+        }
+
         const verified = speakeasy.totp.verify({
-            secret: user.two_factor_secret, 
+            secret: user.two_factor_secret,
             encoding: 'base32',
             token: token,
-            window: 1 
+            window: 1
          });
-         
+
         if (verified) {
-            const jwtToken = jwt.sign(
-                { userId: user.id, email: user.email, role: user.role },
-                config.jwt.secret,
-                { expiresIn: '24h' }
-            );
-            
-            res.cookie('token', jwtToken, {
-                httpOnly: true, 
-                secure: false, 
-                sameSite: 'lax',
-                maxAge: 24 * 60 * 60 * 1000 
-             });
-             
-            return res.status(200).json({ 
+            clearPreAuth(res);
+            issueSession(res, user);
+
+            return res.status(200).json({
                  success: true, 
                  message: "Login successful",
                 user: {
@@ -382,46 +369,76 @@ exports.verify2FALogin = async (req, res) => {
 // ==========================================
 // 5. FORGOT PASSWORD FLOW
 // ==========================================
+// Hardened against SEC-06 / SEC-17:
+//  - code from a CSPRNG (crypto.randomInt), valid for 10 minutes
+//  - stored as an HMAC keyed with the server secret (a plain hash of a
+//    6-digit code could be brute-forced offline if the DB leaked)
+//  - at most RESET_MAX_ATTEMPTS wrong guesses, then the code is destroyed
+//  - identical response whether or not the email has an account
+const RESET_TTL_MS = 10 * 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_REQUESTED_MSG = 'If an account exists for that email, a reset code has been sent.';
+
+const hashResetCode = (userId, code) =>
+    crypto.createHmac('sha256', config.jwt.secret).update(`${userId}:${code}`).digest('hex');
+
+const safeEqualHex = (a, b) => {
+    const x = Buffer.from(String(a), 'hex');
+    const y = Buffer.from(String(b), 'hex');
+    return x.length === y.length && x.length > 0 && crypto.timingSafeEqual(x, y);
+};
+
+/** Checks a reset code and counts failures. Returns the user on success, else null. */
+async function consumeResetAttempt(email, code) {
+    if (typeof email !== 'string' || typeof code !== 'string' || !/^\d{6}$/.test(code)) return null;
+    const user = await userModel.findByEmail(email);
+    if (!user || !user.reset_otp || !user.reset_otp_expiry) return null;
+
+    if (new Date() > new Date(user.reset_otp_expiry) || user.reset_otp_attempts >= RESET_MAX_ATTEMPTS) {
+        await userModel.update(user.id, { reset_otp: null, reset_otp_expiry: null, reset_otp_attempts: 0 });
+        return null;
+    }
+
+    if (!safeEqualHex(hashResetCode(user.id, code), user.reset_otp)) {
+        await connection('users').where({ id: user.id }).increment('reset_otp_attempts', 1);
+        return null;
+    }
+    return user;
+}
+
 exports.forgotPassword = async (req, res) => {
+    // Respond first, identically for every email, so neither the body nor the
+    // response time reveals whether an account exists.
+    res.json({ success: true, message: RESET_REQUESTED_MSG });
+
     try {
         const { email } = req.body;
+        if (typeof email !== 'string') return;
         const user = await userModel.findByEmail(email);
-        
-        if (!user) {
-            return res.status(404).json({ success: false, message: 'No account found with that email address.' });
-        }
-        
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
-        const expiryDate = new Date();
-        expiryDate.setMinutes(expiryDate.getMinutes() + 10);
-        
-        await userModel.update(user.id, { 
-             reset_otp: otpCode, 
-             reset_otp_expiry: expiryDate 
-         });
-         
+        if (!user || !user.is_active) return;
+
+        const otpCode = crypto.randomInt(0, 1_000_000).toString().padStart(6, '0');
+        await userModel.update(user.id, {
+            reset_otp: hashResetCode(user.id, otpCode),
+            reset_otp_expiry: new Date(Date.now() + RESET_TTL_MS),
+            reset_otp_attempts: 0,
+        });
         await emailService.sendPasswordResetEmail(user.email, otpCode);
-        res.json({ success: true, message: 'Reset code sent to your email.' });
     } catch (err) {
-        console.error("Forgot Password Error:", err);
-        res.status(500).json({ success: false, message: 'Failed to process request.' });
+        console.error('Forgot Password Error:', err);
     }
 };
 
 exports.verifyResetCode = async (req, res) => {
     try {
         const { email, code } = req.body;
-        const user = await userModel.findByEmail(email);
-        
-        if (!user || user.reset_otp !== code) {
-            return res.status(400).json({ success: false, message: 'Invalid verification code.' });
+        const user = await consumeResetAttempt(email, code);
+        if (!user) {
+            return res.status(400).json({ success: false, message: 'Invalid or expired code.' });
         }
-        if (new Date() > new Date(user.reset_otp_expiry)) {
-            return res.status(400).json({ success: false, message: 'Code has expired. Please request a new one.' });
-        }
-        
         res.json({ success: true, message: 'Code verified successfully.' });
     } catch (err) {
+        console.error('Verify Reset Code Error:', err);
         res.status(500).json({ success: false, message: 'Verification failed.' });
     }
 };
@@ -429,22 +446,26 @@ exports.verifyResetCode = async (req, res) => {
 exports.resetPassword = async (req, res) => {
     try {
         const { email, code, newPassword } = req.body;
-        const user = await userModel.findByEmail(email);
-        
-        if (!user || user.reset_otp !== code) {
-            return res.status(400).json({ success: false, message: 'Invalid or expired request.' });
+        if (typeof newPassword !== 'string' || newPassword.length < 8) {
+            return res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
         }
-        
+
+        const user = await consumeResetAttempt(email, code);
+        if (!user) {
+            return res.status(400).json({ success: false, message: 'Invalid or expired code.' });
+        }
+
         const hashedPassword = await bcrypt.hash(newPassword, 10);
-        
-        await userModel.update(user.id, { 
-             password: hashedPassword, 
-             reset_otp: null, 
-             reset_otp_expiry: null 
-         });
-         
+        await userModel.update(user.id, {
+            password: hashedPassword,
+            reset_otp: null,
+            reset_otp_expiry: null,
+            reset_otp_attempts: 0,
+        });
+
         res.json({ success: true, message: 'Password reset successful!' });
     } catch (err) {
+        console.error('Reset Password Error:', err);
         res.status(500).json({ success: false, message: 'Failed to reset password.' });
     }
 };

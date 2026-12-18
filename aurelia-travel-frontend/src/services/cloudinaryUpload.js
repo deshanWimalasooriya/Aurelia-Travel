@@ -1,45 +1,33 @@
 import axios from 'axios';
 import api from './api';
 
-// Replace with your actual backend API base URL
-const API_URL = 'http://localhost:5000/api'; 
-
 /**
- * Uploads a file directly to Cloudinary using a backend signature.
+ * Uploads an image directly to Cloudinary using a short-lived signature from
+ * the backend (hotel managers/admins only). The signature also pins
+ * allowed_formats, so Cloudinary rejects anything but JPEG/PNG/WebP.
  * @param {File} file - The image file from an <input type="file">
  * @returns {Promise<string>} - The secure URL of the uploaded image
  */
 export const uploadImageDirectly = async (file) => {
     try {
-        // 1. Get the VIP Pass (Signature) from your backend
-        // Make sure to send the auth token so the backend knows who is asking!
-        const token = localStorage.getItem('token') || document.cookie.replace(/(?:(?:^|.*;\s*)token\s*\=\s*([^;]*).*$)|^.*$/, "$1");
-        
-        const sigResponse = await axios.get(`${API_URL}/upload/signature`, {
-            headers: { Authorization: `Bearer ${token}` },
-            withCredentials: true 
-        });
+        // 1. Signature from our API (session cookie is sent by the shared instance)
+        const { data } = await api.get('/upload/signature');
+        const { signature, timestamp, folder, allowedFormats, cloudName, apiKey } = data;
 
-        const { signature, timestamp, folder, cloudName, apiKey } = sigResponse.data;
-
-        // 2. Prepare the package for Cloudinary
+        // 2. Exactly the signed parameters, plus the file
         const formData = new FormData();
         formData.append('file', file);
         formData.append('api_key', apiKey);
         formData.append('timestamp', timestamp);
         formData.append('signature', signature);
         formData.append('folder', folder);
+        formData.append('allowed_formats', allowedFormats);
 
-        // 3. Send the heavy file DIRECTLY to Cloudinary (Bypassing your Node.js server!)
+        // 3. Upload straight to Cloudinary (a third-party URL, so plain axios without our cookies)
         const cloudinaryUrl = `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`;
-        
-        const uploadResponse = await axios.post(cloudinaryUrl, formData, {
-            headers: { 'Content-Type': 'multipart/form-data' }
-        });
+        const uploadResponse = await axios.post(cloudinaryUrl, formData);
 
-        // 4. Return the lightweight string URL
         return uploadResponse.data.secure_url;
-
     } catch (error) {
         console.error("Direct Upload Failed:", error);
         throw new Error("Failed to upload image to the cloud.");

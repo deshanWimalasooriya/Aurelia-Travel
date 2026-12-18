@@ -1,111 +1,89 @@
 const express = require('express');
+const multer = require('multer');
 const router = express.Router();
-const { cloudinary, upload } = require('../config/cloudinary');
-const { verifyToken } = require('../middleware/authMiddleware');
+const config = require('../../config/env');
+const { cloudinary, upload, sniffImage, ALLOWED_FORMATS } = require('../config/cloudinary');
+const { verifyToken, checkRole } = require('../middleware/authMiddleware');
 
-// The 'image' inside upload.single() is the name of the form field React will send
-router.post('/', verifyToken, upload.single('image'), async (req, res) => {
-    try {
-        if (!req.file) {
-            return res.status(400).json({ success: false, message: 'No file uploaded' });
+const FOLDER = 'aurelia_travel';
+const DIRECT_FOLDER = 'aurelia_travel_properties';
+
+// Run a multer middleware and turn its errors into 4xx JSON instead of a 500.
+const accept = (multerMiddleware) => (req, res, next) =>
+    multerMiddleware(req, res, (err) => {
+        if (!err) return next();
+        if (err instanceof multer.MulterError) {
+            const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+            const message = err.code === 'LIMIT_FILE_SIZE' ? 'Each image must be 5 MB or smaller'
+                : err.code === 'LIMIT_FILE_COUNT' ? 'Too many files'
+                : err.message || 'Invalid upload';
+            return res.status(status).json({ success: false, message });
         }
+        next(err);
+    });
 
-        // Convert the memory file buffer into a string that Cloudinary can read
-        const b64 = Buffer.from(req.file.buffer).toString("base64");
-        let dataURI = "data:" + req.file.mimetype + ";base64," + b64;
+// Upload one verified image buffer to Cloudinary as an image (never 'auto').
+const toCloudinary = (file, mime) =>
+    cloudinary.uploader.upload(`data:${mime};base64,${file.buffer.toString('base64')}`, {
+        folder: FOLDER,
+        resource_type: 'image',
+    });
 
-        // Upload to Cloudinary
-        const result = await cloudinary.uploader.upload(dataURI, {
-            folder: 'aurelia_travel', // Creates a neat folder in your Cloudinary account
-            resource_type: 'auto',
-        });
+// Single image (profile pictures etc.)
+router.post('/', verifyToken, accept(upload.single('image')), async (req, res) => {
+    try {
+        if (!req.file) return res.status(400).json({ success: false, message: 'No file uploaded' });
+        const mime = sniffImage(req.file.buffer);
+        if (!mime) return res.status(400).json({ success: false, message: 'Only JPEG, PNG or WebP images are allowed' });
 
-        // Send the secure URL back to React
-        res.json({
-            success: true,
-            url: result.secure_url
-        });
-
+        const result = await toCloudinary(req.file, mime);
+        res.json({ success: true, url: result.secure_url });
     } catch (err) {
-        console.error("Upload Error:", err);
+        console.error('Upload Error:', err);
         res.status(500).json({ success: false, message: 'Image upload failed' });
     }
 });
 
-// --- ADD THIS NEW ROUTE ---
-// Bulk Upload Route for Hotels and Rooms (Allows up to 10 images at once)
-router.post('/bulk', verifyToken, upload.array('images', 10), async (req, res) => {
+// Bulk upload for hotels and rooms (up to 10 images)
+router.post('/bulk', verifyToken, accept(upload.array('images', 10)), async (req, res) => {
     try {
         if (!req.files || req.files.length === 0) {
             return res.status(400).json({ success: false, message: 'No files uploaded' });
         }
-
-        // Process all images in parallel for maximum speed
-        const uploadPromises = req.files.map(file => {
-            return new Promise((resolve, reject) => {
-                const b64 = Buffer.from(file.buffer).toString("base64");
-                let dataURI = "data:" + file.mimetype + ";base64," + b64;
-                
-                cloudinary.uploader.upload(dataURI, {
-                    folder: 'aurelia_travel',
-                    resource_type: 'auto',
-                })
-                .then(result => {
-                    // Format this exactly how your hotel/room controllers expect it!
-                    resolve({ url: result.secure_url, isPrimary: false });
-                })
-                .catch(err => reject(err));
-            });
-        });
-
-        // Wait for all Cloudinary uploads to finish
-        const uploadedImages = await Promise.all(uploadPromises);
-
-        // Automatically mark the first uploaded image as the primary cover photo
-        if (uploadedImages.length > 0) {
-            uploadedImages[0].isPrimary = true;
+        const mimes = req.files.map((f) => sniffImage(f.buffer));
+        if (mimes.some((m) => !m)) {
+            return res.status(400).json({ success: false, message: 'Only JPEG, PNG or WebP images are allowed' });
         }
 
-        // Send the array of URLs back to the frontend
-        res.json({
-            success: true,
-            images: uploadedImages
-        });
-
+        const results = await Promise.all(req.files.map((f, i) => toCloudinary(f, mimes[i])));
+        const images = results.map((r, i) => ({ url: r.secure_url, isPrimary: i === 0 }));
+        res.json({ success: true, images });
     } catch (err) {
-        console.error("Bulk Upload Error:", err);
+        console.error('Bulk Upload Error:', err);
         res.status(500).json({ success: false, message: 'Bulk image upload failed' });
     }
 });
 
-// ✅ NEW INDUSTRY STANDARD: Generate a secure signature for direct-to-cloud uploads
-router.get('/signature', verifyToken, (req, res) => {
+// Signature for direct browser -> Cloudinary uploads (property images).
+// allowed_formats is part of the signature, so Cloudinary rejects other types.
+router.get('/signature', verifyToken, checkRole('hotel_manager', 'admin'), (req, res) => {
     try {
-        // 1. Create a timestamp
-        const timestamp = Math.round((new Date).getTime() / 1000);
-        
-        // 2. Define the folder where images will go in your Cloudinary account
-        const folder = 'aurelia_travel_properties'; 
+        const timestamp = Math.round(Date.now() / 1000);
+        const params = { timestamp, folder: DIRECT_FOLDER, allowed_formats: ALLOWED_FORMATS };
+        const signature = cloudinary.utils.api_sign_request(params, config.cloudinary.apiSecret);
 
-        // 3. Generate the cryptographic signature using your Secret Key
-        const signature = cloudinary.utils.api_sign_request({
-            timestamp: timestamp,
-            folder: folder
-        }, process.env.CLOUDINARY_API_SECRET); // Make sure this matches your .env file!
-
-        // 4. Send the VIP Pass back to React
         res.json({
             success: true,
-            signature: signature,
-            timestamp: timestamp,
-            folder: folder,
-            cloudName: process.env.CLOUDINARY_CLOUD_NAME, // From your .env
-            apiKey: process.env.CLOUDINARY_API_KEY        // From your .env
+            signature,
+            timestamp,
+            folder: DIRECT_FOLDER,
+            allowedFormats: ALLOWED_FORMATS,
+            cloudName: config.cloudinary.cloudName,
+            apiKey: config.cloudinary.apiKey, // public identifier; the secret never leaves the server
         });
-
     } catch (error) {
-        console.error("Signature Generation Error:", error);
-        res.status(500).json({ success: false, message: "Could not generate signature" });
+        console.error('Signature Generation Error:', error);
+        res.status(500).json({ success: false, message: 'Could not generate signature' });
     }
 });
 

@@ -3,7 +3,7 @@ const http = require('http');
 const config = require('./config/env'); // validates env first; throws on bad config
 const app = require('./app');
 const db = require('./config/db');
-const { init: initSocket } = require('./API/socket');
+const { init: initSocket, close: closeSocket } = require('./API/socket');
 
 const server = http.createServer(app);
 initSocket(server);
@@ -16,9 +16,10 @@ server.listen(config.port, () => {
   console.log(`🚀 Server running on port ${config.port} (${config.nodeEnv})`);
 });
 
-// Graceful shutdown: stop accepting requests, then close the DB pool.
+// Graceful shutdown: drop sockets, stop accepting requests, then close the DB pool.
 const shutdown = (signal) => {
   console.log(`${signal} received, shutting down...`);
+  closeSocket();
   server.close(() => {
     db.destroy().finally(() => process.exit(0));
   });

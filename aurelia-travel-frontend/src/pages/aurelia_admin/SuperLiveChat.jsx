@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import api from '../../services/api';
-import { io } from "socket.io-client";
+import { connectSocket } from '../../services/socket';
 import { Search, Send, User, CheckCheck, MessageCircle } from 'lucide-react';
 import './styles/super-live-chat.css';
 
@@ -23,10 +23,7 @@ const SuperLiveChat = () => {
         fetchActiveChats();
         
         // ✅ Initialize Socket ONCE
-        const newSocket = io("http://localhost:5000", { 
-            withCredentials: true, 
-            transports: ['websocket', 'polling'] 
-        });
+        const newSocket = connectSocket();
         setSocket(newSocket);
         
         newSocket.on("chat_message", (msg) => {

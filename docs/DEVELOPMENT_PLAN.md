@@ -101,6 +101,17 @@ Write the attack as a failing test first, then fix it.
 
 **Exit criteria:** every Critical and High `SEC-*` finding is fixed, each with a regression test.
 
+**Status (2026-12-15), branch `fix/phase-1-security`:** 1.1–1.12 done, each with a regression test that fails on the old code (83 backend tests). 1.13 (SEC-14) has the interim fix: self-upgrade requires a verified email. A super-admin approval flow is still a product decision. Booking decisions taken here:
+- No payment provider exists yet, so every booking is created `pending` and unpaid.
+- The guest's or user's "confirm" step moves it to `confirmed`.
+- Only the hotel sets `completed`.
+- Guest confirmation uses a single-use cookie token.
+
+Open from the audit and moved to later phases:
+- BUG-21 (traveller dashboard 500) and inventory release on cancel (BUG-07) → Phase 2/3.
+- SEC-21 (constant-time agent key) → Phase 7.
+- SEC-00 needs credential rotation by the repo owner.
+
 ---
 
 ## Phase 2: Fix broken features

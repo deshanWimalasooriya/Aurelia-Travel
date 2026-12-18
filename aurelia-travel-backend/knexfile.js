@@ -39,9 +39,22 @@ const base = {
   seeds: { directory: path.join(__dirname, 'DB', 'seeders') },
 };
 
+// The test environment is destructive (the suite rolls back and re-runs every
+// migration), so it may only ever point at a local database named *test*.
+const testConfig = () => {
+  if (!isLocalHost || !/test/i.test(config.db.name)) {
+    throw new Error(
+      `Refusing to use knex "test" environment with DB_HOST=${config.db.host} DB_NAME=${config.db.name}. ` +
+      'It must be a local database whose name contains "test" (see .env.test.example).'
+    );
+  }
+  return base;
+};
+
 module.exports = {
   development: base,
-  // Used by CI and `npm test`; point DB_NAME at a throwaway database.
-  test: base,
+  get test() {
+    return testConfig();
+  },
   production: base,
 };

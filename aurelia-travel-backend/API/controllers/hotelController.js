@@ -1,6 +1,7 @@
 const hotelModel = require("../models/hotelModel");
 const { notifyAdmins } = require('./notificationController');
 const logService = require('../services/logService');
+const { isAdmin, canManageHotel, pick } = require('../utils/ownership');
 
 const parseHotelData = (hotel) => {
     if (!hotel) return null;
@@ -156,20 +157,26 @@ exports.update = async (req, res) => {
     try {
         const hotelId = req.params.id;
         const { images, amenities, ...rest } = req.body;
-        
-        const oldHotel = await hotelModel.getById(hotelId);
-        
-        const updateData = {};
-        const validColumns = [
-            'name', 'description', 'address_line_1', 'city', 'state', 'postal_code', 
-            'country', 'latitude', 'longitude', 'email', 'phone', 'website', 
-            'check_in_time', 'check_out_time', 'cancellation_policy_hours', 
-            'main_image', 'is_featured', 'is_active'
-        ];
 
-        validColumns.forEach(field => {
-            if (rest[field] !== undefined) updateData[field] = rest[field];
-        });
+        const oldHotel = await hotelModel.getById(hotelId);
+        if (!oldHotel) return res.status(404).json({ success: false, message: "Hotel not found" });
+        if (!canManageHotel(req.user, oldHotel)) {
+            return res.status(403).json({ success: false, message: "Access denied" });
+        }
+
+        const updateData = pick(rest, [
+            'name', 'description', 'address_line_1', 'city', 'state', 'postal_code',
+            'country', 'latitude', 'longitude', 'email', 'phone', 'website',
+            'check_in_time', 'check_out_time', 'cancellation_policy_hours', 'main_image'
+        ]);
+
+        // Approval and featuring are platform decisions (SEC-04). A manager may
+        // only pause their own hotel, never activate or feature it.
+        if (isAdmin(req.user)) {
+            Object.assign(updateData, pick(rest, ['is_active', 'is_featured']));
+        } else if (rest.is_active === false || rest.is_active === 0) {
+            updateData.is_active = false;
+        }
 
         if (images && images.length > 0) {
             const primaryObj = images.find(img => img.isPrimary);

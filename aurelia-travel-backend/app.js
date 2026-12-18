@@ -9,7 +9,7 @@ const cors = require('cors');
 const config = require('./config/env');
 const db = require('./config/db');
 const { verifyToken } = require('./API/middleware/authMiddleware');
-const { authLimiter, generalLimiter } = require('./API/middleware/rateLimiter');
+const { generalLimiter } = require('./API/middleware/rateLimiter');
 
 const app = express();
 
@@ -43,7 +43,7 @@ app.get('/health', async (req, res) => {
 });
 
 // --- Routes ---
-app.use('/api/auth', authLimiter, require('./API/routes/authRoutes'));
+app.use('/api/auth', require('./API/routes/authRoutes')); // limiters are per endpoint
 
 app.use('/api/hotels', generalLimiter, require('./API/routes/hotelRoutes'));
 app.use('/api/rooms', generalLimiter, require('./API/routes/roomRoutes'));
@@ -59,7 +59,7 @@ app.use('/api/smart-plan', require('./API/routes/smartPlanRoutes'));
 app.use('/api/trips', require('./API/routes/tripRoutes'));
 
 app.use('/api/users', verifyToken, require('./API/routes/userRoutes'));
-app.use('/api/bookings', verifyToken, require('./API/routes/bookingRoutes')); // BUG-02: blocks guest routes (fixed in Phase 2)
+app.use('/api/bookings', require('./API/routes/bookingRoutes')); // auth is per-route (guest routes are public)
 app.use('/api/wallet', verifyToken, require('./API/routes/walletRoutes'));
 app.use('/api/support', verifyToken, require('./API/routes/crmRoutes'));
 
@@ -72,7 +72,6 @@ app.use((req, res) => {
 });
 
 // Last-resort error handler: log details server-side, never leak them (SEC-16).
-// eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   console.error('Unhandled error:', err);
   if (res.headersSent) return;

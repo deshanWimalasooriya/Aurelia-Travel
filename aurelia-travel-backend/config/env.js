@@ -7,7 +7,12 @@
  *  - there is one place to see every setting the app depends on
  */
 const path = require('path');
-require('dotenv').config({ path: path.resolve(__dirname, '..', '.env'), quiet: true });
+
+// In test mode load ONLY .env.test, never the real .env. Otherwise a command
+// like `NODE_ENV=test knex migrate:rollback` would silently target the real
+// database (e.g. TiDB) and destroy it. Variables already set in the shell win.
+const envFile = process.env.NODE_ENV === 'test' ? '.env.test' : '.env';
+require('dotenv').config({ path: path.resolve(__dirname, '..', envFile), quiet: true });
 
 const env = process.env;
 const NODE_ENV = env.NODE_ENV || 'development';
@@ -65,6 +70,15 @@ const config = Object.freeze({
     user: env.DB_USER,
     password: env.DB_PASS ?? env.DB_PASSWORD ?? '',
     name: env.DB_NAME,
+  }),
+
+  // Requests per window per IP (see API/middleware/rateLimiter.js).
+  rateLimits: Object.freeze({
+    login: Number(env.RATE_LIMIT_LOGIN) || 10,       // failed sign-ins / 15 min
+    register: Number(env.RATE_LIMIT_REGISTER) || 10, // sign-ups / hour
+    otp: Number(env.RATE_LIMIT_OTP) || 10,           // reset/2FA/verification codes / 15 min
+    general: Number(env.RATE_LIMIT_GENERAL) || 300,  // public API calls / minute
+    booking: Number(env.RATE_LIMIT_BOOKING) || 20,   // booking creations+confirms / hour
   }),
 
   smtp: Object.freeze({ user: env.SMTP_USER, pass: env.SMTP_PASS }),

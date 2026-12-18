@@ -35,6 +35,18 @@ async function createHotel(managerId, overrides = {}) {
   return db('hotels').where({ id }).first();
 }
 
+async function createRoom(hotelId, overrides = {}) {
+  const [id] = await db('rooms').insert({
+    hotel_id: hotelId,
+    title: `Room ${unique()}`,
+    room_type: 'double',
+    base_price_per_night: 100,
+    total_quantity: 2,
+    ...overrides,
+  });
+  return db('rooms').where({ id }).first();
+}
+
 /** Cookie header value for an authenticated request as `user`. */
 function authCookie(user) {
   const token = jwt.sign({ userId: user.id, email: user.email, role: user.role }, config.jwt.secret, {
@@ -43,4 +55,26 @@ function authCookie(user) {
   return `token=${token}`;
 }
 
-module.exports = { db, createUser, createHotel, authCookie };
+module.exports = { db, createUser, createHotel, createRoom, authCookie };
+
+/** Open `quantity` units of a room for each night from today for `days` days. */
+async function openInventory(room, { days = 30, quantity = room.total_quantity || 1 } = {}) {
+  const rows = [];
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  for (let i = 0; i < days; i++) {
+    const d = new Date(start.getTime() + i * 86400000);
+    rows.push({ room_id: room.id, date: d.toISOString().slice(0, 10), available_quantity: quantity });
+  }
+  await db('room_availability').insert(rows);
+}
+
+/** YYYY-MM-DD for today + n days (UTC). */
+function isoDay(n) {
+  const d = new Date();
+  d.setUTCHours(0, 0, 0, 0);
+  return new Date(d.getTime() + n * 86400000).toISOString().slice(0, 10);
+}
+
+module.exports.openInventory = openInventory;
+module.exports.isoDay = isoDay;

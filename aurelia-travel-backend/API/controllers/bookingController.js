@@ -2,120 +2,156 @@ const bookingModel = require('../models/bookingModel');
 const roomModel = require('../models/roomModel');
 const hotelModel = require('../models/hotelModel');
 const platformModel = require('../models/platformModel');
+const crypto = require('crypto');
+const config = require('../../config/env');
+const { canManageHotel } = require('../utils/ownership');
 
 // Import the helper
 const { sendNotification } = require('./notificationController');
 
-// 1. CREATE BOOKING (Consumer)
+// --- helpers -------------------------------------------------------------
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PAYMENT_METHODS = ['card', 'arrival'];
+const MAX_ROOMS_PER_BOOKING = 10;
+const MAX_NIGHTS = 60;
+const GUEST_COOKIE_MAX_AGE = 24 * 60 * 60 * 1000;
+
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+const guestCookieName = (bookingId) => `guest_booking_${bookingId}`;
+const guestCookieOptions = () => ({
+    httpOnly: true,
+    secure: config.isProd,
+    sameSite: 'lax',
+    path: '/api/bookings/guest',
+});
+
+const parseIsoDate = (value) => {
+    if (typeof value !== 'string' || !ISO_DATE.test(value)) return null;
+    const d = new Date(`${value}T00:00:00Z`);
+    return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value ? null : d;
+};
+
+const intInRange = (value, min, max, fallback) => {
+    if (value === undefined || value === null || value === '') return fallback;
+    const n = Number(value);
+    return Number.isInteger(n) && n >= min && n <= max ? n : NaN;
+};
+
+const shortText = (value, max) =>
+    value === undefined || value === null ? null : String(value).trim().slice(0, max) || null;
+
+// 1. CREATE BOOKING (logged-in user, or guest via /guest)
+// SEC-03: status, payment status and price are decided here, never by the client.
+// No payment provider is integrated yet, so every booking starts pending/unpaid.
 exports.createBooking = async (req, res) => {
+    const isGuest = !req.user;
     try {
-        const userId = req.user ? req.user.userId : null;
-        
-        const { 
-            room_id, check_in, check_out, 
-            adults, children, payment_token, payment_provider, room_count,
-            guest_first_name, guest_last_name, guest_email, guest_country, guest_phone, arrival_time, special_requests
-        } = req.body;
+        const userId = isGuest ? null : req.user.userId;
+        const b = req.body || {};
 
         // A. Validation
-        if (!room_id || !check_in || !check_out || !payment_token) {
-            return res.status(400).json({ message: "Missing required fields" });
+        const checkIn = parseIsoDate(b.check_in);
+        const checkOut = parseIsoDate(b.check_out);
+        if (!b.room_id || !checkIn || !checkOut) {
+            return res.status(400).json({ success: false, message: 'room_id, check_in and check_out (YYYY-MM-DD) are required' });
+        }
+        const nights = Math.round((checkOut - checkIn) / DAY_MS);
+        if (nights < 1 || nights > MAX_NIGHTS) {
+            return res.status(400).json({ success: false, message: 'Check-out must be 1 to 60 nights after check-in' });
+        }
+        const qty = intInRange(b.room_count, 1, MAX_ROOMS_PER_BOOKING, 1);
+        const adults = intInRange(b.adults, 1, 50, 1);
+        const children = intInRange(b.children, 0, 50, 0);
+        if ([qty, adults, children].some(Number.isNaN)) {
+            return res.status(400).json({ success: false, message: 'Invalid room count or guest numbers' });
+        }
+        const paymentMethod = PAYMENT_METHODS.includes(b.payment_provider) ? b.payment_provider : 'arrival';
+
+        const guest = {
+            guest_first_name: shortText(b.guest_first_name, 100),
+            guest_last_name: shortText(b.guest_last_name, 100),
+            guest_email: shortText(b.guest_email, 255),
+            guest_country: shortText(b.guest_country, 100),
+            guest_phone: shortText(b.guest_phone, 50),
+            arrival_time: shortText(b.arrival_time, 50),
+            special_requests: shortText(b.special_requests, 1000),
+        };
+        if (guest.guest_email && !EMAIL.test(guest.guest_email)) {
+            return res.status(400).json({ success: false, message: 'Invalid email address' });
+        }
+        if (isGuest && (!guest.guest_first_name || !guest.guest_last_name || !guest.guest_email)) {
+            return res.status(400).json({ success: false, message: 'Name and email are required for guest bookings' });
         }
 
-        // B. Fetch Room & Calculate Price
-        const room = await roomModel.getRoomById(room_id);
-        if (!room) return res.status(404).json({ message: "Room not found" });
+        // B. Fetch room and hotel; only live listings can be booked
+        const room = await roomModel.getRoomById(b.room_id);
+        const hotel = room ? await hotelModel.getById(room.hotel_id) : null;
+        if (!room || !hotel || room.is_active === 0 || room.is_active === false || !hotel.is_active) {
+            return res.status(404).json({ success: false, message: 'Room not found' });
+        }
 
-        // Calculate Nights
-        const start = new Date(check_in);
-        const end = new Date(check_out);
-        const nights = (end - start) / (1000 * 60 * 60 * 24);
-
-        if (nights < 1) return res.status(400).json({ message: "Invalid dates (Check-out must be after Check-in)" });
-
-        // Financial Calculation
-        const qty = room_count ? parseInt(room_count) : 1;
-        const roomPrice = parseFloat(room.base_price_per_night) * nights * qty;
-        
-        const tax = 0; // Removed 10% Tax
-        const service = 0; // Removed 5% Service Fee
-        const totalPrice = roomPrice + tax + service;
-
+        // C. Price on the server (client total_price is ignored)
+        const totalPrice = Number(room.base_price_per_night) * nights * qty;
         const settings = await platformModel.getSettings();
-        const globalRate = settings && settings.commission_rate ? parseFloat(settings.commission_rate) : 5;
+        const globalRate = settings && settings.commission_rate ? Number(settings.commission_rate) : 5;
         const lockedCommission = totalPrice * (globalRate / 100);
 
-        const requestedStatus = req.body.status === 'incomplete' ? 'pending' : (req.body.status || 'confirmed');
-        
-        // C. Construct Data
+        const guestToken = isGuest ? crypto.randomBytes(32).toString('base64url') : null;
+
         const bookingData = {
             user_id: userId,
             hotel_id: room.hotel_id,
             room_id: room.id,
             room_count: qty,
-            check_in,
-            check_out,
+            check_in: b.check_in,
+            check_out: b.check_out,
             number_of_nights: nights,
-            adults: adults || 1,
-            children: children || 0,
-            room_price: roomPrice,
-            tax_amount: tax,
-            service_charge: service,
+            adults,
+            children,
+            room_price: totalPrice,
+            tax_amount: 0,
+            service_charge: 0,
             total_price: totalPrice,
             commission: lockedCommission,
-            status: requestedStatus,
-            payment_method: payment_provider || 'card',
-            guest_first_name,
-            guest_last_name,
-            guest_email,
-            guest_country,
-            guest_phone,
-            arrival_time,
-            special_requests
+            payment_method: paymentMethod,
+            guest_token_hash: guestToken ? hashToken(guestToken) : null,
+            ...guest,
         };
 
-        const paymentData = {
-            token_id: payment_token,
-            provider: payment_provider || 'stripe'
-        };
+        // D. Reserve inventory and insert, in one transaction
+        const result = await bookingModel.createBooking(bookingData);
 
-        // D. Execute Transaction (Now safely handles draft logic internally)
-        const result = await bookingModel.createBooking(bookingData, paymentData);
-
+        if (guestToken) {
+            res.cookie(guestCookieName(result.bookingId), guestToken, { ...guestCookieOptions(), maxAge: GUEST_COOKIE_MAX_AGE });
+        }
         res.status(201).json({
             success: true,
-            message: "Booking process initiated!",
+            message: 'Booking process initiated!',
             bookingId: result.bookingId,
-            reference: result.reference
+            reference: result.reference,
         });
 
-        // 1. Notify User (WRAPPED IN AN IF STATEMENT)
-        if (userId) {
-            await sendNotification(
-                userId,
-                "Booking Status",
-                `Your booking process for ${room.title || 'the hotel'} has started.`,
-                "success",
-                `/profile`
-            );
+        // E. Notifications are best-effort; the response has already been sent.
+        try {
+            if (userId) {
+                await sendNotification(userId, 'Booking Status',
+                    `Your booking process for ${room.title || 'the hotel'} has started.`, 'success', '/profile');
+            }
+            if (hotel.manager_id) {
+                await sendNotification(hotel.manager_id, 'New Reservation',
+                    `You have a new booking request for ${room.title}.`, 'info', '/admin/bookings');
+            }
+        } catch (notifyErr) {
+            console.error('Booking notification failed:', notifyErr);
         }
-
-        // 2. Notify Hotel Manager (if exists)
-        const hotel = await hotelModel.getById(room.hotel_id);
-        if (hotel && hotel.manager_id) {
-            await sendNotification(
-                hotel.manager_id,
-                "New Reservation",
-                `You have a new booking request for ${room.title}.`,
-                "info",
-                "/admin/bookings"
-            );
-        }
-
     } catch (err) {
-        // This will print the exact reason to your terminal if it fails again
-        console.error("Booking Error:", err); 
-        res.status(500).json({ success: false, error: err.message });
+        if (res.headersSent) return console.error('Booking post-processing error:', err);
+        if (err.expose) return res.status(err.status).json({ success: false, message: err.message });
+        console.error('Booking Error:', err);
+        res.status(500).json({ success: false, message: 'Could not create booking' });
     }
 };
 
@@ -156,26 +192,39 @@ exports.getManagerBookings = async (req, res) => {
     }
 };
 
-// 4. MANAGER ACTION: Check-In / Check-Out
+// 4. MANAGER ACTION: approve / cancel / complete
+// Only these transitions exist; anything else is rejected (no client-chosen status).
+const MANAGER_TRANSITIONS = {
+    confirmed: ['pending'],
+    cancelled: ['pending', 'confirmed'],
+    completed: ['confirmed'],
+};
+
 exports.updateBookingStatus = async (req, res) => {
     try {
         const { id } = req.params;
-        const { status } = req.body; // 'checked_in', 'completed', 'cancelled'
-
-        const booking = await bookingModel.getBookingById(id);
-        if (!booking) return res.status(404).json({ message: "Booking not found" });
-
-        // Security Check
-        const hotel = await hotelModel.getById(booking.hotel_id);
-        if (req.user.role !== 'admin' && hotel.manager_id !== req.user.userId) {
-            return res.status(403).json({ message: "Access denied" });
+        const { status } = req.body || {};
+        if (!Object.prototype.hasOwnProperty.call(MANAGER_TRANSITIONS, status)) {
+            return res.status(400).json({ success: false, message: 'Invalid status' });
         }
 
-        const updated = await bookingModel.updateStatus(id, status);
-        res.json({ success: true, message: `Status updated to ${status}`, data: updated });
+        const booking = await bookingModel.getBookingById(id);
+        if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
 
+        const hotel = await hotelModel.getById(booking.hotel_id);
+        if (!canManageHotel(req.user, hotel)) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
+
+        const changed = await bookingModel.transitionStatus(id, MANAGER_TRANSITIONS[status], status);
+        if (!changed) {
+            return res.status(409).json({ success: false, message: `Cannot change a ${booking.status} booking to ${status}` });
+        }
+        const updated = await bookingModel.getBookingById(id);
+        res.json({ success: true, message: `Status updated to ${status}`, data: updated });
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        console.error('updateBookingStatus failed:', err);
+        res.status(500).json({ success: false, message: 'Could not update booking' });
     }
 };
 
@@ -216,58 +265,63 @@ exports.deleteBooking = async (req, res) => {
 
 // Preserved for compatibility if needed
 exports.getBookingsByHotelId = async (req, res) => {
-    try { const bookings = await bookingModel.getBookingsByHotelId(req.params.hotelId); res.json(bookings); }
-    catch (err) { res.status(500).json({ error: err.message }); }
-};
-
-exports.confirmGuestBooking = async (req, res) => {
     try {
-        const { id } = req.params;
-        const booking = await bookingModel.getBookingById(id);
-        if (!booking) return res.status(404).json({ message: "Booking not found" });
-        const updated = await bookingModel.updateStatus(id, 'completed');
-        res.json({ success: true, message: "Guest Booking confirmed!", data: updated });
+        // SEC-12: only the hotel's manager (or an admin) may list its bookings.
+        const hotel = await hotelModel.getById(req.params.hotelId);
+        if (!hotel) return res.status(404).json({ success: false, message: 'Hotel not found' });
+        if (!canManageHotel(req.user, hotel)) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
+        }
+        const bookings = await bookingModel.getBookingsByHotelId(hotel.id);
+        res.json(bookings);
     } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
+        console.error('getBookingsByHotelId failed:', err);
+        res.status(500).json({ success: false, message: 'Could not load bookings' });
     }
 };
 
+// Guest confirm (SEC-09): needs the single-use token cookie set when the guest
+// created the booking. Without it, or for a booking that belongs to a user, 403.
+exports.confirmGuestBooking = async (req, res) => {
+    const { id } = req.params;
+    try {
+        const token = req.cookies && req.cookies[guestCookieName(id)];
+        const booking = token ? await bookingModel.getRawBookingById(id) : null;
+
+        const valid = booking && booking.user_id === null && booking.guest_token_hash &&
+            crypto.timingSafeEqual(Buffer.from(booking.guest_token_hash), Buffer.from(hashToken(token)));
+        if (!valid) {
+            return res.status(403).json({ success: false, message: 'This booking cannot be confirmed from this browser' });
+        }
+
+        const changed = await bookingModel.transitionStatus(id, 'pending', 'confirmed', { guest_token_hash: null });
+        res.clearCookie(guestCookieName(id), guestCookieOptions());
+        if (!changed) return res.status(409).json({ success: false, message: 'Booking is no longer pending' });
+
+        res.json({ success: true, message: 'Guest Booking confirmed!' });
+    } catch (err) {
+        console.error('confirmGuestBooking failed:', err);
+        res.status(500).json({ success: false, message: 'Could not confirm booking' });
+    }
+};
+
+// Logged-in confirm: the owner moves their own pending booking to confirmed.
+// ('completed' means the stay is over; only the hotel sets that.)
 exports.confirmUserBooking = async (req, res) => {
     try {
         const { id } = req.params;
         const booking = await bookingModel.getBookingById(id);
-        if (!booking) return res.status(404).json({ message: "Booking not found" });
-        if (booking.user_id !== req.user.userId) return res.status(403).json({ message: "Access denied" });
-        const updated = await bookingModel.updateStatus(id, 'completed');
-        res.json({ success: true, message: "Booking confirmed!", data: updated });
-    } catch (err) {
-        res.status(500).json({ success: false, error: err.message });
-    }
-};
-
-// 🚨 NEW: Payment Success & Inventory Deduction Handler
-// Call this endpoint from your frontend when the user successfully pays
-exports.handlePaymentSuccess = async (req, res) => {
-    const { bookingId } = req.body; 
-
-    try {
-        if (!bookingId) {
-            return res.status(400).json({ success: false, message: "Booking ID is required" });
+        if (!booking) return res.status(404).json({ success: false, message: 'Booking not found' });
+        if (String(booking.user_id) !== String(req.user.userId)) {
+            return res.status(403).json({ success: false, message: 'Access denied' });
         }
+        const changed = await bookingModel.transitionStatus(id, 'pending', 'confirmed');
+        if (!changed) return res.status(409).json({ success: false, message: 'Booking is no longer pending' });
 
-        // Call the model function that securely updates status AND decrements inventory
-        await bookingModel.confirmBookingPayment(bookingId);
-        
-        return res.status(200).json({ 
-            success: true, 
-            message: "Payment successful. Inventory updated and booking confirmed." 
-        });
-
-    } catch (error) {
-        console.error("Payment confirmation error:", error);
-        return res.status(500).json({ 
-            success: false, 
-            message: "Error confirming booking: " + error.message 
-        });
+        const updated = await bookingModel.getBookingById(id);
+        res.json({ success: true, message: 'Booking confirmed!', data: updated });
+    } catch (err) {
+        console.error('confirmUserBooking failed:', err);
+        res.status(500).json({ success: false, message: 'Could not confirm booking' });
     }
 };
