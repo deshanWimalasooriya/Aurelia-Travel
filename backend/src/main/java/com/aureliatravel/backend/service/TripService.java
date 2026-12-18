@@ -54,7 +54,9 @@ public class TripService {
                 ? savedTripRepository.findById(existingId).orElse(new SavedTrip())
                 : new SavedTrip();
 
-        verifyOwnership(trip, principal, "update");
+        if (trip.getId() != null) {
+            verifyOwnership(trip, principal, "update");
+        }
 
         if (principal != null) {
             trip.setUserId(principal.getId());
@@ -115,7 +117,8 @@ public class TripService {
         if (trip.getShareUuid() == null) {
             trip.setShareUuid(UUID.randomUUID());
         }
-        trip.setIsPublic(true);
+        // New trips are shareable by default (entity default); re-saving keeps the owner's choice,
+        // so it no longer silently re-publishes a trip the owner unshared.
         trip = savedTripRepository.save(trip);
 
         List<TripItem> newItems = replaceTripItems(trip.getId(), req.get("days"));
@@ -451,9 +454,47 @@ public class TripService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid share UUID");
         }
         SavedTrip trip = savedTripRepository.findByShareUuid(uuid)
+                .filter(t -> Boolean.TRUE.equals(t.getIsPublic()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Shared trip not found"));
         List<TripItem> items = tripItemRepository.findByTripIdOrderByDayNumberAscStopOrderAsc(trip.getId());
-        return Map.of("success", true, "data", hydrateTrip(trip, items));
+        return Map.of("success", true, "data", toPublicView(hydrateTrip(trip, items)));
+    }
+
+    /**
+     * Fields that must never appear on a public share link (NS-12): the traveller's live GPS
+     * position and when it was taken, and progress details that reveal where they are now.
+     */
+    static final List<String> PRIVATE_TRIP_FIELDS = List.of(
+            "lastKnownLat", "lastKnownLng", "lastLocationUpdatedAt",
+            "startedAt", "completedAt", "currentStopIndex", "status", "reusedFromTripId"
+    );
+
+    static Map<String, Object> toPublicView(Map<String, Object> hydrated) {
+        Map<String, Object> view = new LinkedHashMap<>(hydrated);
+        PRIVATE_TRIP_FIELDS.forEach(view::remove);
+        return view;
+    }
+
+    /** Makes the trip viewable through its share link and returns the link id. */
+    @Transactional
+    public Map<String, Object> shareTrip(Long id, AuthUserPrincipal principal) {
+        SavedTrip trip = findOwnedTrip(id, principal, "share");
+        if (trip.getShareUuid() == null) {
+            trip.setShareUuid(UUID.randomUUID());
+        }
+        trip.setIsPublic(true);
+        savedTripRepository.save(trip);
+        return Map.of("success", true, "shareUuid", trip.getShareUuid().toString());
+    }
+
+    /** Stops sharing; the old link stops working for good because the id is replaced. */
+    @Transactional
+    public Map<String, Object> unshareTrip(Long id, AuthUserPrincipal principal) {
+        SavedTrip trip = findOwnedTrip(id, principal, "unshare");
+        trip.setIsPublic(false);
+        trip.setShareUuid(UUID.randomUUID());
+        savedTripRepository.save(trip);
+        return Map.of("success", true, "message", "Trip is no longer shared");
     }
 
     @Transactional
@@ -648,8 +689,14 @@ public class TripService {
     }
 
     private void verifyOwnership(SavedTrip trip, AuthUserPrincipal principal, String action) {
-        if (trip.getId() != null && principal != null && trip.getUserId() != null
-                && !Objects.equals(trip.getUserId(), principal.getId()) && !principal.isAdmin()) {
+        // Fails closed: no caller, or a trip with no recorded owner, is only open to admins.
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+        }
+        if (principal.isAdmin()) {
+            return;
+        }
+        if (trip.getUserId() == null || !Objects.equals(trip.getUserId(), principal.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to " + action + " this trip");
         }
     }

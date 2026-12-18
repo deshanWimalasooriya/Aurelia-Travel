@@ -99,6 +99,22 @@ public class TripController {
         return tripService.deleteTrip(id, principal);
     }
 
+    @PostMapping("/{id}/share")
+    public Map<String, Object> shareTrip(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.shareTrip(id, principal);
+    }
+
+    @DeleteMapping("/{id}/share")
+    public Map<String, Object> unshareTrip(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return tripService.unshareTrip(id, principal);
+    }
+
     @GetMapping("/shared/{uuid}")
     public Map<String, Object> sharedTrip(@PathVariable String uuid) {
         return tripService.getSharedTrip(uuid);
