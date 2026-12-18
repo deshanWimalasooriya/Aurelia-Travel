@@ -66,7 +66,7 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/info").permitAll()
                         .requestMatchers("/api/auth/**").permitAll()
-                        .requestMatchers("/api/trips/shared/**", "/api/trips/feedback").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/trips/shared/**").permitAll()
                         .requestMatchers("/api/smart-plan/**").permitAll()
                         .requestMatchers("/api/bookings/guest", "/api/bookings/guest/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/hotels/**", "/api/rooms/**", "/api/amenities/**",

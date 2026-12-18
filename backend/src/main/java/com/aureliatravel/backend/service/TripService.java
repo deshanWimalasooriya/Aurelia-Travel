@@ -497,28 +497,43 @@ public class TripService {
         return Map.of("success", true, "message", "Trip is no longer shared");
     }
 
+    /** Feedback actions the ranker understands; anything else is rejected (NS-19). */
+    static final Set<String> FEEDBACK_ACTIONS = Set.of("CONFIRMED", "SWAPPED_IN", "SWAPPED_OUT", "DELETED", "VIEWED");
+    static final Set<String> FEEDBACK_ITEM_TYPES = Set.of("TRIP", "PLACE", "HOTEL", "ACTIVITY");
+
     @Transactional
     public Map<String, Object> recordFeedback(Map<String, Object> req, AuthUserPrincipal principal) {
+        // NS-19: feedback trains the ranker, so anonymous callers cannot write it.
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Login required");
+        }
+        String action = str(req.get("actionType"), "CONFIRMED").toUpperCase();
+        String itemType = str(req.get("itemType"), "TRIP").toUpperCase();
+        if (!FEEDBACK_ACTIONS.contains(action) || !FEEDBACK_ITEM_TYPES.contains(itemType)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported feedback type");
+        }
         MlFeedbackLog logEntry = new MlFeedbackLog();
-        if (req.get("tripId") != null && String.valueOf(req.get("tripId")).matches("\\d+")) {
-            logEntry.setTripId(Long.parseLong(String.valueOf(req.get("tripId"))));
+        if (req.get("tripId") != null && String.valueOf(req.get("tripId")).matches("\\d{1,18}")) {
+            Long tripId = Long.parseLong(String.valueOf(req.get("tripId")));
+            // Only attach feedback to the caller's own trip.
+            savedTripRepository.findById(tripId)
+                    .filter(t -> Objects.equals(t.getUserId(), principal.getId()))
+                    .ifPresent(t -> logEntry.setTripId(t.getId()));
         }
-        if (principal != null) {
-            logEntry.setUserId(principal.getId());
-        }
+        logEntry.setUserId(principal.getId());
         logEntry.setDestinationCity(str(req.get("destinationCity"), ""));
-        logEntry.setItemType(str(req.get("itemType"), "TRIP").toUpperCase());
+        logEntry.setItemType(itemType);
         if (req.get("referenceId") != null && String.valueOf(req.get("referenceId")).matches("\\d+")) {
             logEntry.setReferenceId(Long.parseLong(String.valueOf(req.get("referenceId"))));
         }
-        String action = str(req.get("actionType"), "CONFIRMED").toUpperCase();
         logEntry.setActionType(action);
         BigDecimal defaultReward = switch (action) {
             case "CONFIRMED", "SWAPPED_IN" -> new BigDecimal("1.00");
             case "SWAPPED_OUT", "DELETED" -> new BigDecimal("-1.00");
             default -> BigDecimal.ZERO;
         };
-        logEntry.setRewardSignal(decVal(req.get("rewardSignal"), null, defaultReward));
+        BigDecimal reward = decVal(req.get("rewardSignal"), null, defaultReward);
+        logEntry.setRewardSignal(reward.max(BigDecimal.ONE.negate()).min(BigDecimal.ONE));
         if (req.get("contextSnapshot") instanceof Map<?, ?> ctx) {
             logEntry.setContextSnapshot(convertMap(ctx));
         }

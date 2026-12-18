@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
+import os
 import uuid
 from datetime import date, timedelta
 
@@ -35,6 +37,33 @@ app = FastAPI(
 
 
 logger = logging.getLogger("aurelia.ml")
+
+# NS-19: only the backend may call the planning endpoints. It sends the shared key in this
+# header; health checks stay open for load balancers and docker-compose.
+API_KEY_HEADER = "X-ML-Api-Key"
+PUBLIC_PATHS = frozenset({"/health", "/ml/health", "/api/ml/health"})
+
+
+def _configured_api_key() -> str:
+    return os.environ.get("ML_API_KEY", "").strip()
+
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    if request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+    expected = _configured_api_key()
+    if not expected:
+        # Fail closed: an unset key must not mean "open to everyone".
+        logger.error("ML_API_KEY is not set; refusing %s", request.url.path)
+        return JSONResponse(
+            status_code=503,
+            content={"success": False, "detail": "Service not configured"},
+        )
+    supplied = request.headers.get(API_KEY_HEADER, "")
+    if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+        return JSONResponse(status_code=401, content={"success": False, "detail": "Unauthorized"})
+    return await call_next(request)
 
 
 @app.exception_handler(Exception)

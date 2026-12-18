@@ -57,6 +57,8 @@ aurelia:
   ml:
     service-url: ${ML_SERVICE_URL:http://localhost:8000}
     timeout-ms: ${ML_TIMEOUT_MS:12000}
+    # Shared secret sent as X-ML-Api-Key; must match ML_API_KEY on the ML service (NS-19).
+    api-key: ${ML_API_KEY:}
   supabase:
     url: ${SUPABASE_URL:}
     service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
