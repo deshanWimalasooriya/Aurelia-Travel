@@ -7,7 +7,7 @@ on:
       - "backend/**"
       - ".github/workflows/backend-cicd.yml"
   pull_request:
-    branches: ["main"]
+    branches: ["main", "dev"]
     paths:
       - "backend/**"
       - ".github/workflows/backend-cicd.yml"
