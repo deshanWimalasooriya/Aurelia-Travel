@@ -26,6 +26,8 @@ const BookingConfirmation = () => {
     const isResuming = !location.state && !!savedDraft;
     const [currentStep, setCurrentStep] = useState(isResuming ? 3 : 2);
     const [draftBookingId, setDraftBookingId] = useState(isResuming ? savedDraft.bookingId : null);
+    // Guest bookings only: the backend returns a one-time token that must accompany the confirmation.
+    const [guestToken, setGuestToken] = useState(isResuming ? (savedDraft.guestToken || null) : null);
     
     const [isProcessing, setIsProcessing] = useState(false);
     const [feedback, setFeedback] = useState(null);
@@ -145,9 +147,11 @@ const BookingConfirmation = () => {
             if (res.status === 200 || res.status === 201) {
                 const bId = res.data.bookingId;
                 setDraftBookingId(bId);
+                setGuestToken(res.data.guestToken || null);
 
                 localStorage.setItem('incompleteBooking', JSON.stringify({
                     bookingId: bId,
+                    guestToken: res.data.guestToken || null,
                     details: bookingDetails
                 }));
 
@@ -169,7 +173,7 @@ const BookingConfirmation = () => {
         setIsProcessing(true);
         try {
             const endpoint = user ? `/bookings/${draftBookingId}/confirm` : `/bookings/guest/${draftBookingId}/confirm`;
-            await api.put(endpoint);
+            await api.put(endpoint, user ? {} : { guest_token: guestToken });
 
             localStorage.removeItem('incompleteBooking');
             setFeedback({ type: 'success', message: 'Reservation completed successfully! Redirecting to your bookings...' });
