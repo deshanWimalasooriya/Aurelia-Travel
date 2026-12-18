@@ -4,10 +4,12 @@ import com.aureliatravel.backend.entity.Booking;
 import com.aureliatravel.backend.repository.BookingRepository;
 import com.aureliatravel.backend.repository.HotelRepository;
 import com.aureliatravel.backend.repository.UserRepository;
+import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.AuthService;
 import com.aureliatravel.backend.service.GovernanceService;
 import com.aureliatravel.backend.service.HotelService;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -116,10 +118,25 @@ public class AdminController {
     }
 
     @PutMapping("/users/{id}/status")
-    public Map<String, Object> updateUserStatus(@PathVariable Long id, @RequestBody Map<String, Object> req) {
+    public Map<String, Object> updateUserStatus(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
         boolean active = Boolean.parseBoolean(String.valueOf(req.getOrDefault("is_active", true)));
-        governanceService.updateUserStatus(id, active);
+        governanceService.updateUserStatus(id, active, principal);
         return Map.of("success", true);
+    }
+
+    @PutMapping("/users/{id}/role")
+    public Map<String, Object> updateUserRole(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        Object role = req.get("role");
+        return Map.of("success", true, "data",
+                authService.toSafeUserMap(governanceService.updateUserRole(id, role == null ? null : String.valueOf(role), principal)));
     }
 
     @GetMapping("/hotels")

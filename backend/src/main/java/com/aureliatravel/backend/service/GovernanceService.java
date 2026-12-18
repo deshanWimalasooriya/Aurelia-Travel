@@ -230,11 +230,43 @@ public class GovernanceService {
         return userRepository.findAllByDeletedAtIsNullOrderByCreatedAtDesc();
     }
 
+    public static final Set<String> ASSIGNABLE_ROLES = Set.of("USER", "HOTEL_MANAGER", "ADMIN");
+
+    /** Suspends or reactivates a user. Suspension also revokes all of their sessions (NS-10). */
     @Transactional
-    public void updateUserStatus(Long userId, boolean active) {
+    public void updateUserStatus(Long userId, boolean active, AuthUserPrincipal actor) {
+        if (actor != null && Objects.equals(actor.getId(), userId) && !active) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot suspend your own account");
+        }
         User u = userRepository.findByIdAndDeletedAtIsNull(userId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         u.setIsActive(active);
+        if (!active) {
+            u.bumpTokenVersion();
+        }
         userRepository.save(u);
+    }
+
+    /**
+     * Admin-only role change: the replacement for picking a role at sign-up (NS-03).
+     * Revokes the user's sessions so the change can't be outlived by an old token.
+     */
+    @Transactional
+    public User updateUserRole(Long userId, String requestedRole, AuthUserPrincipal actor) {
+        String role = requestedRole == null ? "" : requestedRole.trim().toUpperCase();
+        if (!ASSIGNABLE_ROLES.contains(role)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Role must be one of USER, HOTEL_MANAGER, ADMIN");
+        }
+        if (actor != null && Objects.equals(actor.getId(), userId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You cannot change your own role");
+        }
+        User u = userRepository.findByIdAndDeletedAtIsNull(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (!role.equals(u.getRole())) {
+            u.setRole(role);
+            u.bumpTokenVersion();
+            userRepository.save(u);
+        }
+        return u;
     }
 }
