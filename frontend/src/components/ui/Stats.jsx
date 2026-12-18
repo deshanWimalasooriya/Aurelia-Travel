@@ -1,4 +1,4 @@
-import './styles/stats.css'
+import './styles/Stats.css'
 
 const Stats = () => {
   const stats = [
