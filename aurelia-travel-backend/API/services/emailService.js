@@ -10,12 +10,16 @@ const transporter = nodemailer.createTransport({
     },
 });
 
+// BUG-16: links use the configured public API URL (the API verifies the token and
+// redirects to FRONTEND_URL), never a hardcoded localhost.
+exports.buildVerifyUrl = (token) =>
+    `${config.apiPublicUrl.replace(/\/+$/, '')}/api/auth/verify-email/${encodeURIComponent(token)}`;
+
 exports.sendVerificationEmail = async (userEmail, token) => {
-    // ✅ FIX: Point directly to the backend API instead of React
-    const verifyUrl = `http://localhost:5000/api/auth/verify-email/${token}`; 
+    const verifyUrl = exports.buildVerifyUrl(token);
     
     const mailOptions = {
-        from: `"Aurelia Travel" <${process.env.SMTP_USER}>`, 
+        from: `"Aurelia Travel" <${config.smtp.user}>`, 
         to: userEmail,
         subject: 'Verify your Aurelia Travel Account',
         html: `
@@ -33,7 +37,7 @@ exports.sendVerificationEmail = async (userEmail, token) => {
 
 exports.sendPasswordResetEmail = async (userEmail, otpCode) => {
     const mailOptions = {
-        from: `"Aurelia Travel" <${process.env.SMTP_USER}>`, 
+        from: `"Aurelia Travel" <${config.smtp.user}>`, 
         to: userEmail,
         subject: 'Password Reset Code - Aurelia Travel',
         html: `

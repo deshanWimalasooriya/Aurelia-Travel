@@ -1,9 +1,9 @@
 const platformModel = require('../models/platformModel');
 const hotelModel = require('../models/hotelModel');
-const bcrypt = require('bcrypt'); // ✅ Ensure bcrypt is imported
 const { sendNotification, notifyAdmins } = require('./notificationController');
 const logService = require('../services/logService');
 const reviewModel = require('../models/reviewModel');
+const userController = require('./userController');
 
 // ... (Existing Overview and Hotel functions) ...
 
@@ -80,34 +80,28 @@ exports.getAllUsers = async (req, res) => {
     }
 };
 
-// ✅ NEW: Fully update user (Role, Password, Details)
-exports.updateUser = async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { password, ...updateData } = req.body;
-
-        // If password is provided, hash it
-        if (password && password.trim() !== "") {
-            updateData.password = await bcrypt.hash(password, 10);
-        }
-
-        await platformModel.updateUser(id, updateData);
-        res.json({ success: true, message: 'User updated successfully' });
-    } catch (err) {
-        console.error(err);
-        res.status(500).json({ error: 'Update failed' });
-    }
-};
+// Same rules as PUT /api/users/:id (allow-listed fields, valid roles, no
+// self-demotion, audit log). Previously this wrote the raw body to users.
+exports.updateUser = (req, res) => userController.updateUser(req, res);
 
 exports.manageUser = async (req, res) => {
     try {
         const { id } = req.params;
-        const { action } = req.body; // 'ban' or 'delete'
+        const { action } = req.body || {}; // 'ban' or 'delete'
         const adminId = req.user.userId;
+
+        if (action !== 'ban' && action !== 'delete') {
+            return res.status(400).json({ success: false, message: "action must be 'ban' or 'delete'" });
+        }
+        if (String(id) === String(adminId)) {
+            return res.status(400).json({ success: false, message: 'You cannot ban or delete your own account' });
+        }
 
         // Fetch user name for the log target
         const targetUser = await platformModel.getUserById(id);
         const targetName = targetUser ? `${targetUser.username} (${targetUser.email})` : `User ID ${id}`;
+
+        if (!targetUser) return res.status(404).json({ success: false, message: 'User not found' });
 
         if (action === 'delete') {
             await platformModel.deleteUser(id);
@@ -119,8 +113,6 @@ exports.manageUser = async (req, res) => {
         }
         
         if (action === 'ban') {
-            if (!targetUser) return res.status(404).json({ error: 'User not found' });
-            
             const newStatus = !targetUser.is_active;
             await platformModel.updateUserStatus(id, newStatus);
             

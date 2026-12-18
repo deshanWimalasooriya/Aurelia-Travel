@@ -20,23 +20,18 @@ const client = new OAuth2Client(config.googleClientId);
 // 1. EMAIL VERIFICATION
 // ==========================================
 exports.verifyEmail = async (req, res) => {
+    // BUG-16: redirect to the configured frontend, not a hardcoded localhost.
+    const profileUrl = (error) => `${config.frontendUrl}/profile${error ? `?error=${error}` : '?verified=1'}`;
     try {
         const { token } = req.params;
-        const user = await userModel.findByVerificationToken(token);
-        
-        if (!user) {
-            return res.redirect('http://localhost:5173/profile?error=invalid_token');
-        }
+        const user = /^[a-f0-9]{64}$/.test(token) ? await userModel.findByVerificationToken(token) : null;
+        if (!user) return res.redirect(profileUrl('invalid_token'));
 
-        await userModel.update(user.id, {
-            is_verified: true,
-            verification_token: null
-        });
-
-        res.redirect('http://localhost:5173/profile');
+        await userModel.update(user.id, { is_verified: true, verification_token: null });
+        res.redirect(profileUrl());
     } catch (err) {
         console.error("Verification Error:", err);
-        res.redirect('http://localhost:5173/profile?error=server_error');
+        res.redirect(profileUrl('server_error'));
     }
 };
 
@@ -90,22 +85,6 @@ exports.register = async (req, res) => {
 
     emailService.sendVerificationEmail(email, verificationToken)
       .catch(err => console.error("Email failed to send:", err));
-
-    Promise.allSettled([
-        notifyAdmins(
-            "New User Registration",
-            `User ${newUser.username} (${newUser.email}) just registered as a ${newUser.role}.`,
-            "info",
-            "/superAdmin/users"
-        ),
-        sendNotification(
-            newUser.id,
-            "Welcome to Aurelia!",
-            "Your account has been created. Complete your profile to get started.",
-            "success",
-            "/profile"
-        )
-    ]).catch(err => console.error("Background Notification Error:", err));
 
     // 4. NON-BLOCKING NOTIFICATIONS
     // We use Promise.allSettled() but do NOT 'await' the result.
@@ -215,6 +194,18 @@ exports.getCurrentUser = async (req, res) => {
 // ==========================================
 // 3. GOOGLE LOGIN (OAuth)
 // ==========================================
+// BUG-13: Google sign-up used given_name as the username, so a second "Kamal"
+// hit the UNIQUE constraint and could never sign up.
+async function uniqueUsername(seed) {
+    const base = String(seed).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 20) || 'traveller';
+    if (!(await connection('users').where({ username: base }).first())) return base;
+    for (let i = 0; i < 5; i++) {
+        const candidate = `${base}_${crypto.randomBytes(3).toString('hex')}`;
+        if (!(await connection('users').where({ username: candidate }).first())) return candidate;
+    }
+    return `${base}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
 exports.googleLogin = async (req, res) => {
     try {
         const { token } = req.body;
@@ -233,7 +224,7 @@ exports.googleLogin = async (req, res) => {
             const [newUserId] = await connection('users').insert({
                 first_name: given_name,
                 last_name: family_name,
-                username: given_name, // fallback for username
+                username: await uniqueUsername(given_name || email.split('@')[0]),
                 email: email,
                 profile_image: picture,
                 role: 'user', 

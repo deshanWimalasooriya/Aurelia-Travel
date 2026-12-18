@@ -4,6 +4,7 @@ const router = express.Router();
 const config = require('../../config/env');
 const { cloudinary, upload, sniffImage, ALLOWED_FORMATS } = require('../config/cloudinary');
 const { verifyToken, checkRole } = require('../middleware/authMiddleware');
+const { ROLES } = require('../constants/roles');
 
 const FOLDER = 'aurelia_travel';
 const DIRECT_FOLDER = 'aurelia_travel_properties';
@@ -66,7 +67,7 @@ router.post('/bulk', verifyToken, accept(upload.array('images', 10)), async (req
 
 // Signature for direct browser -> Cloudinary uploads (property images).
 // allowed_formats is part of the signature, so Cloudinary rejects other types.
-router.get('/signature', verifyToken, checkRole('hotel_manager', 'admin'), (req, res) => {
+router.get('/signature', verifyToken, checkRole(ROLES.MANAGER, ROLES.ADMIN), (req, res) => {
     try {
         const timestamp = Math.round(Date.now() / 1000);
         const params = { timestamp, folder: DIRECT_FOLDER, allowed_formats: ALLOWED_FORMATS };

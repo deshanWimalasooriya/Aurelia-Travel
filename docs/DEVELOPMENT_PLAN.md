@@ -132,6 +132,22 @@ Open from the audit and moved to later phases:
 
 **Exit criteria:** guest checkout, manager rooms, support tickets, live chat and live notifications all work end to end, and each is covered by an API test.
 
+**Status (2026-12-15), branch `fix/phase-2-broken-features` (stacked on Phase 1):** 2.1–2.10 done, each with API tests (127 backend tests). The exit criteria are met at API level.
+
+Done in Phase 1: 2.1, 2.2, 2.6 and 2.7.
+
+Changes from the plan:
+- **2.9:** the email verify link stays an API link that redirects to `FRONTEND_URL`. A dedicated frontend page wasn't needed.
+- **2.11 (BUG-18):** links now point to `/admin`. The manager support page is missing (FE-08, Phase 5).
+
+Found and fixed along the way:
+- BUG-22: notification links were never stored.
+- Self password changes now need the current password.
+- The platform user endpoint no longer writes the raw request body.
+- SEC-21.
+
+Open: **BUG-17 needs a decision.** Either finish phone verification with an SMS provider, or remove the unused columns with a new migration.
+
 ---
 
 ## Phase 3: Booking and inventory integrity
