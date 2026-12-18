@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import uuid
 from datetime import date, timedelta
 
 from fastapi import FastAPI, Request
@@ -32,11 +34,18 @@ app = FastAPI(
 )
 
 
+logger = logging.getLogger("aurelia.ml")
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    # NS-15: the exception text can contain SQL, file paths or connection details, so it is
+    # only logged; the caller gets a generic message and an id to find the log entry.
+    error_id = str(uuid.uuid4())
+    logger.error("Unhandled error %s", error_id, exc_info=exc)
     return JSONResponse(
         status_code=500,
-        content={"success": False, "detail": str(exc)},
+        content={"success": False, "detail": "Internal server error", "errorId": error_id},
         media_type="application/json",
     )
 
