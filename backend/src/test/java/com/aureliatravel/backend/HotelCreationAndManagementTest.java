@@ -110,8 +110,8 @@ class HotelCreationAndManagementTest {
                 "latitude", "6.8667",
                 "longitude", "81.0466",
                 "images", List.of(
-                        Map.of("url", "https://cdn.example/main.jpg"),
-                        Map.of("url", "https://cdn.example/pool.jpg")
+                        Map.of("url", "https://res.cloudinary.com/aurelia/image/upload/main.jpg"),
+                        Map.of("url", "https://res.cloudinary.com/aurelia/image/upload/pool.jpg")
                 )
         );
 
@@ -137,13 +137,18 @@ class HotelCreationAndManagementTest {
             return r;
         });
 
+        Hotel owned = new Hotel();
+        owned.setId(101L);
+        owned.setManagerId(managerA.getId());
+        when(hotelRepository.findById(101L)).thenReturn(Optional.of(owned));
+
         Room created = hotelService.createRoom(101L, Map.of(
                 "name", "Tea Mist Suite",
                 "room_type", "Suite",
                 "price_per_night", "185.00",
                 "max_guests", 3,
                 "total_quantity", 4
-        ));
+        ), managerA);
 
         assertEquals("Tea Mist Suite", created.getName());
         assertEquals(new BigDecimal("185.00"), created.getPricePerNight());
@@ -311,6 +316,24 @@ class HotelCreationAndManagementTest {
     }
 
     @Test
+    void createHotelRejectsImageUrlsOutsideTheAllowList() {
+        when(hotelRepository.save(any(Hotel.class))).thenAnswer(inv -> {
+            Hotel h = inv.getArgument(0);
+            h.setId(102L);
+            return h;
+        });
+        Map<String, Object> req = Map.of(
+                "name", "Tracker Inn",
+                "city", "Ella",
+                "images", List.of(Map.of("url", "javascript:alert(document.cookie)"))
+        );
+        // NS-28: stored image URLs must be https on an approved host.
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> hotelService.createHotel(req, managerA));
+        verify(hotelImageRepository, never()).save(any(HotelImage.class));
+    }
+
+    @Test
     void auditBugExposure_HIGH01_uploadMustRejectSvgScriptFiles() {
         SupabaseStorageService storageService =
                 new SupabaseStorageService(RestClient.builder().build(), "", "", "aurelia-media");
@@ -318,8 +341,10 @@ class HotelCreationAndManagementTest {
                 "file", "xss.svg", "image/svg+xml", "<svg onload='alert(1)'></svg>".getBytes()
         );
 
-        assertThrows(IllegalArgumentException.class, () ->
-                        storageService.uploadMedia(maliciousSvg, "hotels"),
+        // Rejections are ResponseStatusException (400) so the reason reaches the user (NS-15/NS-23).
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                        storageService.uploadMedia(maliciousSvg, "hotels",
+                                new com.aureliatravel.backend.security.AuthUserPrincipal(5L, "m@x.test", "HOTEL_MANAGER", "M", "M")),
                 "AUDIT BUG HIGH-01: SupabaseStorageService accepts unvalidated SVG/script uploads without MIME allowlist.");
     }
 }

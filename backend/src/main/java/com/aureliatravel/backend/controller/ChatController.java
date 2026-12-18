@@ -8,13 +8,17 @@ import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.GovernanceService;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
 @RestController
 @RequestMapping("/api/chat")
 public class ChatController {
+
+    static final int MAX_MESSAGE_LENGTH = 2000;
 
     private final GovernanceService governanceService;
     private final ChatMessageRepository chatRepository;
@@ -82,8 +86,15 @@ public class ChatController {
         return Map.of("success", true, "data", threads);
     }
 
+    /** A user's support thread: readable by that user and by admins only (NS-07). */
     @GetMapping("/{userId}")
-    public Map<String, Object> history(@PathVariable Long userId) {
+    public Map<String, Object> history(
+            @PathVariable Long userId,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        if (principal == null || (!principal.isAdmin() && !userId.equals(principal.getId()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only read your own conversation");
+        }
         return Map.of("success", true, "data", governanceService.getChatHistory(userId));
     }
 
@@ -95,11 +106,20 @@ public class ChatController {
         if (principal == null) {
             return Map.of("success", false, "message", "Login required to send chat messages");
         }
-        Long targetUserId = req.get("user_id") != null
-                ? Long.parseLong(String.valueOf(req.get("user_id")))
-                : principal.getId();
+        // NS-07: only admins reply into another user's thread; everyone else writes to their own.
+        Long targetUserId = principal.getId();
+        if (principal.isAdmin() && req.get("user_id") != null) {
+            try {
+                targetUserId = Long.parseLong(String.valueOf(req.get("user_id")));
+            } catch (NumberFormatException ex) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid user_id");
+            }
+        }
         String sender = principal.isAdmin() ? "admin" : "user";
-        String message = String.valueOf(req.getOrDefault("message", ""));
+        String message = String.valueOf(req.getOrDefault("message", "")).trim();
+        if (message.isEmpty() || message.length() > MAX_MESSAGE_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Message must be 1-" + MAX_MESSAGE_LENGTH + " characters");
+        }
         return Map.of("success", true, "data", governanceService.sendChatMessage(targetUserId, sender, message));
     }
 }

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import hmac
+import logging
+import os
+import uuid
 from datetime import date, timedelta
 
 from fastapi import FastAPI, Request
@@ -32,11 +36,45 @@ app = FastAPI(
 )
 
 
+logger = logging.getLogger("aurelia.ml")
+
+# NS-19: only the backend may call the planning endpoints. It sends the shared key in this
+# header; health checks stay open for load balancers and docker-compose.
+API_KEY_HEADER = "X-ML-Api-Key"
+PUBLIC_PATHS = frozenset({"/health", "/ml/health", "/api/ml/health"})
+
+
+def _configured_api_key() -> str:
+    return os.environ.get("ML_API_KEY", "").strip()
+
+
+@app.middleware("http")
+async def require_api_key(request: Request, call_next):
+    if request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+    expected = _configured_api_key()
+    if not expected:
+        # Fail closed: an unset key must not mean "open to everyone".
+        logger.error("ML_API_KEY is not set; refusing %s", request.url.path)
+        return JSONResponse(
+            status_code=503,
+            content={"success": False, "detail": "Service not configured"},
+        )
+    supplied = request.headers.get(API_KEY_HEADER, "")
+    if not hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+        return JSONResponse(status_code=401, content={"success": False, "detail": "Unauthorized"})
+    return await call_next(request)
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    # NS-15: the exception text can contain SQL, file paths or connection details, so it is
+    # only logged; the caller gets a generic message and an id to find the log entry.
+    error_id = str(uuid.uuid4())
+    logger.error("Unhandled error %s", error_id, exc_info=exc)
     return JSONResponse(
         status_code=500,
-        content={"success": False, "detail": str(exc)},
+        content={"success": False, "detail": "Internal server error", "errorId": error_id},
         media_type="application/json",
     )
 

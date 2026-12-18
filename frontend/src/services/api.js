@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { attachApiHeaders } from './authToken';
 import {
   normalizeHotel,
   normalizeRoom,
@@ -18,14 +19,14 @@ const api = axios.create({
   },
 });
 
-// 2. REQUEST INTERCEPTOR (Attach Bearer token + FormData support)
+// Some modules call axios directly instead of this instance; they get the same API-only
+// headers (CSRF header + in-memory token). Requests to other hosts are left untouched.
+axios.interceptors.request.use(attachApiHeaders);
+
+// 2. REQUEST INTERCEPTOR (Attach CSRF header + in-memory Bearer token + FormData support)
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
-    if (token && !config.headers?.Authorization) {
-      config.headers = config.headers || {};
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+    attachApiHeaders(config);
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type'];
     }

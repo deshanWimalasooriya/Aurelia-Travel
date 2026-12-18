@@ -2,9 +2,11 @@ package com.aureliatravel.backend.controller;
 
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.HotelService;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -51,13 +53,23 @@ public class HotelController {
 
     @GetMapping("/manager/{managerId}")
     @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
-    public Map<String, Object> hotelsByManager(@PathVariable Long managerId) {
+    public Map<String, Object> hotelsByManager(
+            @PathVariable Long managerId,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        // NS-24: a manager may list only their own hotels; admins may list anyone's.
+        if (principal == null || (!principal.isAdmin() && !managerId.equals(principal.getId()))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only list your own hotels");
+        }
         return Map.of("success", true, "data", hotelService.getHotelsByManagerId(managerId));
     }
 
     @GetMapping("/{id}")
-    public Map<String, Object> getHotel(@PathVariable Long id) {
-        return Map.of("success", true, "data", hotelService.getHotelDetails(id));
+    public Map<String, Object> getHotel(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return Map.of("success", true, "data", hotelService.getHotelDetails(id, principal));
     }
 
     @PostMapping({"", "/onboard"})

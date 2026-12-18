@@ -5,7 +5,8 @@ services:
       dockerfile: Dockerfile
     container_name: aurelia-ml-model
     ports:
-      - "8000:8000"
+      # Localhost only (NS-19): the backend reaches it over aurelia-network.
+      - "127.0.0.1:8000:8000"
     env_file:
       - ./ml-model/.env
     environment:

@@ -24,9 +24,10 @@ public class BookingController {
         return bookingService.createBooking(req, null);
     }
 
+    /** Guest confirmation: needs the {@code guest_token} returned when the booking was created (NS-01). */
     @PutMapping("/guest/{id}/confirm")
     public Map<String, Object> confirmGuestBooking(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> req) {
-        return bookingService.confirmBooking(id, req);
+        return bookingService.confirmBooking(id, req, null);
     }
 
     @PostMapping
@@ -38,8 +39,12 @@ public class BookingController {
     }
 
     @PutMapping("/{id}/confirm")
-    public Map<String, Object> confirmBooking(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> req) {
-        return bookingService.confirmBooking(id, req);
+    public Map<String, Object> confirmBooking(
+            @PathVariable Long id,
+            @RequestBody(required = false) Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return bookingService.confirmBooking(id, req, principal);
     }
 
     @GetMapping("/my-bookings")
@@ -86,7 +91,7 @@ public class BookingController {
             @PathVariable Long id,
             @AuthenticationPrincipal AuthUserPrincipal principal
     ) {
-        bookingService.cancelAndDelete(id, principal);
-        return Map.of("success", true, "message", "Booking cancelled and deleted");
+        // Kept as DELETE for the existing frontend; the booking is cancelled, not erased (NS-14).
+        return bookingService.cancelBooking(id, principal);
     }
 }

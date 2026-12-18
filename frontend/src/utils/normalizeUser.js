@@ -1,3 +1,5 @@
+import { purgeLegacyTokenStorage } from '../services/authToken';
+
 /**
  * Normalizes backend auth user payloads across legacy Node.js & Spring Boot contracts,
  * providing safe null-checked helpers for display names, initials, roles, and stored JWT tokens.
@@ -96,27 +98,12 @@ export function normalizeUser(raw) {
 }
 
 /**
- * Validates any persisted localStorage JWT token or user snapshot at startup.
+ * Removes any legacy stored token and validates the cached user snapshot at startup.
  * Clears corrupted/malformed/expired values cleanly so the UI never crashes on boot.
  */
 export function validateStoredAuth() {
-  try {
-    const token = localStorage.getItem('token');
-    if (token) {
-      const parts = token.split('.');
-      if (parts.length !== 3 || !parts[1]) {
-        localStorage.removeItem('token');
-      } else {
-        const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const payload = JSON.parse(atob(base64));
-        if (payload?.exp && Date.now() >= payload.exp * 1000) {
-          localStorage.removeItem('token');
-        }
-      }
-    }
-  } catch {
-    localStorage.removeItem('token');
-  }
+  // NS-06: the access token is no longer kept in browser storage; remove any left behind.
+  purgeLegacyTokenStorage();
 
   try {
     const storedUserRaw = localStorage.getItem('user');

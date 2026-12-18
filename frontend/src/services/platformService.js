@@ -6,12 +6,11 @@ const OFFLINE_FALLBACK_ENABLED = import.meta.env.VITE_ENABLE_OFFLINE_FALLBACK ==
 const API_URL = `${BASE_API}/platform`;
 const api = BASE_API;
 
-// Helper to get the token
+// Request options for the platform API. The session token is added by the shared axios
+// interceptor in services/authToken.js (in memory, never from localStorage).
 const getAuthHeader = () => {
-    const token = localStorage.getItem('token');
     return { 
         headers: { 
-            'Authorization': `Bearer ${token}`,
             'Content-Type': 'application/json'
         },
         withCredentials: true 

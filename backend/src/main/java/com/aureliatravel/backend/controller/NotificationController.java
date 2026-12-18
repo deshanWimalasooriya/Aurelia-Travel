@@ -26,8 +26,11 @@ public class NotificationController {
     }
 
     @PutMapping("/{id}/read")
-    public Map<String, Object> markRead(@PathVariable Long id) {
-        governanceService.markNotificationRead(id);
+    public Map<String, Object> markRead(
+            @PathVariable Long id,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        governanceService.markNotificationRead(id, principal);
         return Map.of("success", true);
     }
 

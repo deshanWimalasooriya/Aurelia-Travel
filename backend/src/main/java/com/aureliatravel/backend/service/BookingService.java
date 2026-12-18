@@ -3,6 +3,8 @@ package com.aureliatravel.backend.service;
 import com.aureliatravel.backend.entity.*;
 import com.aureliatravel.backend.repository.*;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -10,16 +12,54 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 /**
- * Implements atomic hotel room reservations using PostgreSQL PESSIMISTIC_WRITE row locks.
+ * Booking lifecycle with inventory held in room_availability.
+ *
+ * <pre>
+ *   pending ──confirm──▶ confirmed ──▶ completed
+ *      │                    │
+ *      ├──cancel────────────┴──▶ cancelled
+ *      └──(not confirmed within {@link #PENDING_HOLD})──▶ expired
+ * </pre>
+ *
+ * <p>Security rules (NS-01, NS-13, NS-14):
+ * <ul>
+ *   <li>Only the booking's owner, the hotel's manager, an admin, or a guest holding the booking's
+ *       secret token may confirm it, and only while it is pending.</li>
+ *   <li>Confirming never marks a payment as succeeded: there is no payment provider yet, so the
+ *       transaction stays pending until the hotel records the payment.</li>
+ *   <li>Status changes follow {@link #TRANSITIONS}; cancelled bookings are kept, not deleted.</li>
+ *   <li>Unconfirmed holds expire and give their rooms back.</li>
+ * </ul>
  */
 @Service
 public class BookingService {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingService.class);
+
+    public static final Duration PENDING_HOLD = Duration.ofMinutes(30);
+    static final int MAX_ROOMS_PER_BOOKING = 10;
+    static final Set<String> PAYMENT_METHODS = Set.of("card", "arrival");
+    static final Map<String, Set<String>> TRANSITIONS = Map.of(
+            "pending", Set.of("confirmed", "cancelled", "expired"),
+            "confirmed", Set.of("completed", "cancelled"),
+            "completed", Set.of(),
+            "cancelled", Set.of(),
+            "expired", Set.of()
+    );
+    /** Statuses whose rooms are still subtracted from room_availability. */
+    private static final Set<String> HOLDS_INVENTORY = Set.of("pending", "confirmed");
+    private static final char[] REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
 
     private final BookingRepository bookingRepository;
     private final HotelRepository hotelRepository;
@@ -45,6 +85,8 @@ public class BookingService {
         this.notificationRepository = notificationRepository;
     }
 
+    // ------------------------------------------------------------------ create
+
     @Transactional
     public Map<String, Object> createBooking(Map<String, Object> req, AuthUserPrincipal principal) {
         Long hotelId = extractRequiredLong(req, "hotel_id", "hotel_id", "hotelId");
@@ -60,8 +102,8 @@ public class BookingService {
         if (!checkOut.isAfter(checkIn)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "check_out must be after check_in");
         }
-        if (roomCount <= 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "room_count must be at least 1");
+        if (roomCount <= 0 || roomCount > MAX_ROOMS_PER_BOOKING) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "room_count must be between 1 and " + MAX_ROOMS_PER_BOOKING);
         }
         if (guests <= 0) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "guests must be at least 1");
@@ -70,13 +112,33 @@ public class BookingService {
         if (nights > 60) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Stay duration cannot exceed 60 nights");
         }
+        String paymentMethod = normalizePaymentMethod(req.get("payment_method"), "card");
 
         Hotel hotel = hotelRepository.findById(hotelId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
+        if (!HotelService.isPubliclyVisible(hotel)) {
+            // Pending, rejected or deactivated hotels are not bookable.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found");
+        }
         Room room = roomRepository.findById(roomId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found"));
         if (!Objects.equals(room.getHotelId(), hotel.getId())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Room does not belong to specified hotel");
+        }
+        if (Boolean.FALSE.equals(room.getIsActive())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found");
+        }
+        if (room.getMaxGuests() != null && guests > room.getMaxGuests() * roomCount) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Too many guests: this room sleeps " + room.getMaxGuests() + " per room");
+        }
+
+        String guestToken = null;
+        if (principal == null) {
+            if (str(req.get("guest_email"), req.get("email")) == null || str(req.get("guest_first_name"), req.get("firstName")) == null) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Guest bookings need a name and an email address");
+            }
+            guestToken = newGuestToken();
         }
 
         // Ensure availability rows exist for every date before acquiring PESSIMISTIC_WRITE locks
@@ -117,7 +179,7 @@ public class BookingService {
                 .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
 
         Booking booking = new Booking();
-        booking.setBookingReference("BKG-" + String.format("%06d", random.nextInt(1_000_000)));
+        booking.setBookingReference(newBookingReference());
         booking.setUserId(principal != null ? principal.getId() : null);
         booking.setHotelId(hotel.getId());
         booking.setRoomId(room.getId());
@@ -128,14 +190,15 @@ public class BookingService {
         booking.setTotalPrice(totalPrice);
         booking.setCommission(commission);
         booking.setStatus("pending");
-        booking.setPaymentMethod(String.valueOf(req.getOrDefault("payment_method", "card")));
-        booking.setGuestFirstName(strOrNull(req.get("guest_first_name"), req.get("firstName")));
-        booking.setGuestLastName(strOrNull(req.get("guest_last_name"), req.get("lastName")));
-        booking.setGuestEmail(strOrNull(req.get("guest_email"), req.get("email")));
-        booking.setGuestCountry(strOrNull(req.get("guest_country"), req.get("country")));
-        booking.setGuestPhone(strOrNull(req.get("guest_phone"), req.get("phone")));
-        booking.setArrivalTime(strOrNull(req.get("arrival_time"), req.get("arrivalTime")));
-        booking.setSpecialRequests(strOrNull(req.get("special_requests"), req.get("specialRequests")));
+        booking.setPaymentMethod(paymentMethod);
+        booking.setGuestFirstName(limit(str(req.get("guest_first_name"), req.get("firstName")), 120));
+        booking.setGuestLastName(limit(str(req.get("guest_last_name"), req.get("lastName")), 120));
+        booking.setGuestEmail(limit(str(req.get("guest_email"), req.get("email")), 255));
+        booking.setGuestCountry(limit(str(req.get("guest_country"), req.get("country")), 100));
+        booking.setGuestPhone(limit(str(req.get("guest_phone"), req.get("phone")), 50));
+        booking.setArrivalTime(limit(str(req.get("arrival_time"), req.get("arrivalTime")), 50));
+        booking.setSpecialRequests(limit(str(req.get("special_requests"), req.get("specialRequests")), 2000));
+        booking.setGuestTokenHash(guestToken != null ? sha256Hex(guestToken) : null);
 
         booking = bookingRepository.save(booking);
 
@@ -157,40 +220,69 @@ public class BookingService {
             notificationRepository.save(n);
         }
 
-        return Map.of(
-                "success", true,
-                "message", "Booking created successfully",
-                "bookingId", booking.getId(),
-                "bookingReference", booking.getBookingReference(),
-                "data", toBookingMap(booking, hotel, room)
-        );
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("success", true);
+        out.put("message", "Booking created successfully");
+        out.put("bookingId", booking.getId());
+        out.put("bookingReference", booking.getBookingReference());
+        out.put("holdExpiresAt", booking.getCreatedAt() != null ? booking.getCreatedAt().plus(PENDING_HOLD) : null);
+        if (guestToken != null) {
+            // Shown once; only its hash is stored. The guest needs it to confirm this booking.
+            out.put("guestToken", guestToken);
+        }
+        out.put("data", toBookingMap(booking, hotel, room));
+        return out;
     }
 
+    // ------------------------------------------------------------------ confirm
+
+    /**
+     * Finalises a pending booking. Allowed for the booking's owner, the hotel's manager, an admin,
+     * or (for guest bookings) whoever holds the guest token returned at creation (NS-01).
+     * Payment is not marked as received: there is no payment provider to prove it.
+     */
     @Transactional
-    public Map<String, Object> confirmBooking(Long bookingId, Map<String, Object> req) {
+    public Map<String, Object> confirmBooking(Long bookingId, Map<String, Object> req, AuthUserPrincipal principal) {
         Booking booking = bookingRepository.findById(bookingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
-        booking.setStatus("confirmed");
-        if (req != null && req.get("payment_method") != null) {
-            booking.setPaymentMethod(String.valueOf(req.get("payment_method")));
-        }
-        bookingRepository.save(booking);
-
-        List<PaymentTransaction> txs = paymentTransactionRepository.findByBookingId(bookingId);
-        for (PaymentTransaction tx : txs) {
-            tx.setStatus("succeeded");
-            tx.setProviderReference("PAY-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-        }
-        paymentTransactionRepository.saveAll(txs);
-
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
+
+        boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
+        boolean isManager = hotel != null && HotelService.canManage(hotel, principal);
+        boolean hasGuestToken = booking.getUserId() == null && guestTokenMatches(booking, req);
+        if (!isOwner && !isManager && !hasGuestToken) {
+            // Same answer as a missing booking, so ids can't be probed.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found");
+        }
+
+        if ("pending".equals(booking.getStatus()) && isHoldExpired(booking)) {
+            // BookingExpiryJob releases the rooms; this request just refuses the late confirmation.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This reservation hold has expired. Please book again.");
+        }
+        if (!"pending".equals(booking.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Only pending bookings can be confirmed");
+        }
+
+        if (req != null && req.get("payment_method") != null) {
+            booking.setPaymentMethod(normalizePaymentMethod(req.get("payment_method"), booking.getPaymentMethod()));
+            for (PaymentTransaction tx : paymentTransactionRepository.findByBookingId(bookingId)) {
+                tx.setPaymentMethod(booking.getPaymentMethod());
+                paymentTransactionRepository.save(tx);
+            }
+        }
+        transition(booking, "confirmed");
+
         Room room = roomRepository.findById(booking.getRoomId()).orElse(null);
+        Map<String, Object> data = toBookingMap(booking, hotel, room);
+        data.put("payment_status", "pending");
         return Map.of(
                 "success", true,
                 "message", "Booking confirmed",
-                "data", toBookingMap(booking, hotel, room)
+                "data", data
         );
     }
+
+    // ------------------------------------------------------------------ queries
 
     public List<Map<String, Object>> myBookings(AuthUserPrincipal principal) {
         return bookingRepository.findByUserIdOrderByCreatedAtDesc(principal.getId()).stream()
@@ -218,58 +310,19 @@ public class BookingService {
                 .toList();
     }
 
-    public List<Map<String, Object>> hotelBookings(Long hotelId) {
-        return hotelBookings(hotelId, null);
-    }
-
     public List<Map<String, Object>> hotelBookings(Long hotelId, AuthUserPrincipal principal) {
         Hotel hotel = hotelRepository.findById(hotelId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
-        if (principal == null || (!principal.isAdmin() && !Objects.equals(hotel.getManagerId(), principal.getId()))) {
+        if (!HotelService.canManage(hotel, principal)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to view bookings for this hotel");
         }
-        Room fallbackRoom = null;
         return bookingRepository.findByHotelIdOrderByCreatedAtDesc(hotelId).stream()
                 .map(b -> toBookingMap(
                         b,
                         hotel,
-                        roomRepository.findById(b.getRoomId()).orElse(fallbackRoom)
+                        roomRepository.findById(b.getRoomId()).orElse(null)
                 ))
                 .toList();
-    }
-
-    @Transactional
-    public Map<String, Object> updateStatus(Long bookingId, String status) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
-        return applyStatusUpdate(booking, status);
-    }
-
-    @Transactional
-    public Map<String, Object> updateStatus(Long bookingId, String status, AuthUserPrincipal principal) {
-        Booking booking = bookingRepository.findById(bookingId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
-        Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
-        boolean isHotelOwner = hotel != null && principal != null && Objects.equals(hotel.getManagerId(), principal.getId());
-        if (principal == null || (!principal.isAdmin() && !isHotelOwner)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to update booking status");
-        }
-        return applyStatusUpdate(booking, status);
-    }
-
-    private Map<String, Object> applyStatusUpdate(Booking booking, String status) {
-        if ("cancelled".equalsIgnoreCase(status) && !"cancelled".equalsIgnoreCase(booking.getStatus())) {
-            List<RoomAvailability> slots = availabilityRepository.findAndLockForStay(
-                    booking.getRoomId(), booking.getCheckIn(), booking.getCheckOut()
-            );
-            for (RoomAvailability slot : slots) {
-                slot.setAvailableQuantity(slot.getAvailableQuantity() + booking.getRoomCount());
-            }
-            availabilityRepository.saveAll(slots);
-        }
-        booking.setStatus(status);
-        bookingRepository.save(booking);
-        return Map.of("success", true, "data", toBookingMap(booking, null, null));
     }
 
     public Map<String, Object> getById(Long id, AuthUserPrincipal principal) {
@@ -277,10 +330,9 @@ public class BookingService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
         boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
-        boolean isHotelManager = principal != null && hotel != null && hotel.getManagerId() != null && Objects.equals(hotel.getManagerId(), principal.getId());
-        boolean isAdmin = principal != null && principal.isAdmin();
+        boolean isHotelManager = hotel != null && HotelService.canManage(hotel, principal);
 
-        if (!isOwner && !isHotelManager && !isAdmin) {
+        if (!isOwner && !isHotelManager) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to access this booking");
         }
 
@@ -291,21 +343,131 @@ public class BookingService {
         );
     }
 
+    // ------------------------------------------------------------------ status changes
+
+    /** Hotel manager or admin moves a booking along {@link #TRANSITIONS} (NS-14). */
     @Transactional
-    public void cancelAndDelete(Long id, AuthUserPrincipal principal) {
+    public Map<String, Object> updateStatus(Long bookingId, String status, AuthUserPrincipal principal) {
+        Booking booking = bookingRepository.findById(bookingId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
+        Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
+        if (hotel == null || !HotelService.canManage(hotel, principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to update booking status");
+        }
+        String target = status == null ? "" : status.trim().toLowerCase(Locale.ROOT);
+        if (!TRANSITIONS.containsKey(target) || "expired".equals(target)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown booking status: " + status);
+        }
+        transition(booking, target);
+        return Map.of("success", true, "data", toBookingMap(booking, hotel, null));
+    }
+
+    /**
+     * Cancels a booking and gives its rooms back. The row is kept for the guest's history and the
+     * hotel's records (NS-14). Travellers can cancel up to the day before check-in; the hotel's
+     * manager and admins at any time.
+     */
+    @Transactional
+    public Map<String, Object> cancelBooking(Long id, AuthUserPrincipal principal) {
         Booking booking = bookingRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
         boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
-        boolean isHotelManager = principal != null && hotel != null && hotel.getManagerId() != null && Objects.equals(hotel.getManagerId(), principal.getId());
-        boolean isAdmin = principal != null && principal.isAdmin();
+        boolean isHotelManager = hotel != null && HotelService.canManage(hotel, principal);
 
-        if (!isOwner && !isHotelManager && !isAdmin) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to delete this booking");
+        if (!isOwner && !isHotelManager) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to cancel this booking");
         }
-        applyStatusUpdate(booking, "cancelled");
-        bookingRepository.deleteById(id);
+        if (!isHotelManager && !LocalDate.now().isBefore(booking.getCheckIn())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bookings can only be cancelled before the check-in date. Please contact the hotel.");
+        }
+        transition(booking, "cancelled");
+        return Map.of("success", true, "message", "Booking cancelled");
     }
+
+    /**
+     * Expires unconfirmed holds older than {@link #PENDING_HOLD} and returns their rooms (NS-13).
+     * Called by {@link BookingExpiryJob}.
+     */
+    @Transactional
+    public int expireStaleBookings(Instant now) {
+        List<Booking> stale = bookingRepository.findByStatusAndCreatedAtBefore("pending", now.minus(PENDING_HOLD));
+        for (Booking booking : stale) {
+            transition(booking, "expired");
+        }
+        if (!stale.isEmpty()) {
+            log.info("Expired {} unconfirmed booking hold(s)", stale.size());
+        }
+        return stale.size();
+    }
+
+    /** Applies a status change if allowed and keeps room_availability in step. */
+    private void transition(Booking booking, String target) {
+        String current = booking.getStatus() == null ? "pending" : booking.getStatus().toLowerCase(Locale.ROOT);
+        if (current.equals(target)) {
+            return;
+        }
+        if (!TRANSITIONS.getOrDefault(current, Set.of()).contains(target)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Cannot change a " + current + " booking to " + target);
+        }
+        if (HOLDS_INVENTORY.contains(current) && !HOLDS_INVENTORY.contains(target)) {
+            releaseInventory(booking);
+        }
+        booking.setStatus(target);
+        bookingRepository.save(booking);
+    }
+
+    private void releaseInventory(Booking booking) {
+        List<RoomAvailability> slots = availabilityRepository.findAndLockForStay(
+                booking.getRoomId(), booking.getCheckIn(), booking.getCheckOut()
+        );
+        for (RoomAvailability slot : slots) {
+            slot.setAvailableQuantity(slot.getAvailableQuantity() + booking.getRoomCount());
+        }
+        availabilityRepository.saveAll(slots);
+    }
+
+    private boolean isHoldExpired(Booking booking) {
+        return booking.getCreatedAt() != null && booking.getCreatedAt().plus(PENDING_HOLD).isBefore(Instant.now());
+    }
+
+    // ------------------------------------------------------------------ guest tokens
+
+    private String newGuestToken() {
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static boolean guestTokenMatches(Booking booking, Map<String, Object> req) {
+        if (booking.getGuestTokenHash() == null || req == null) return false;
+        Object raw = req.get("guest_token") != null ? req.get("guest_token") : req.get("guestToken");
+        if (raw == null || String.valueOf(raw).isBlank()) return false;
+        return MessageDigest.isEqual(
+                sha256Hex(String.valueOf(raw)).getBytes(StandardCharsets.US_ASCII),
+                booking.getGuestTokenHash().getBytes(StandardCharsets.US_ASCII)
+        );
+    }
+
+    static String sha256Hex(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
+    }
+
+    private String newBookingReference() {
+        StringBuilder sb = new StringBuilder("BKG-");
+        for (int i = 0; i < 10; i++) {
+            sb.append(REFERENCE_ALPHABET[random.nextInt(REFERENCE_ALPHABET.length)]);
+        }
+        return sb.toString();
+    }
+
+    // ------------------------------------------------------------------ mapping & parsing
 
     private Map<String, Object> toBookingMap(Booking b, Hotel hotel, Room room) {
         Map<String, Object> map = new LinkedHashMap<>();
@@ -337,6 +499,15 @@ public class BookingService {
             map.put("price_per_night", room.getPricePerNight());
         }
         return map;
+    }
+
+    private static String normalizePaymentMethod(Object raw, String fallback) {
+        if (raw == null || String.valueOf(raw).isBlank()) return fallback;
+        String method = String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
+        if (!PAYMENT_METHODS.contains(method)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "payment_method must be one of " + PAYMENT_METHODS);
+        }
+        return method;
     }
 
     private Long extractRequiredLong(Map<String, Object> req, String canonicalField, String... candidateKeys) {
@@ -403,8 +574,15 @@ public class BookingService {
         }
     }
 
-    private String strOrNull(Object a, Object b) {
-        Object val = a != null ? a : b;
-        return val == null ? null : String.valueOf(val);
+    /** First non-blank value of a or b, as a trimmed string, else null. */
+    private static String str(Object a, Object b) {
+        for (Object v : new Object[]{a, b}) {
+            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v).trim();
+        }
+        return null;
+    }
+
+    private static String limit(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 }
