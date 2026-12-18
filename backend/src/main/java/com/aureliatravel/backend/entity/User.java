@@ -68,6 +68,10 @@ public class User {
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 
+    /** Bumped to revoke every JWT issued before (logout, password reset, role change, suspension). */
+    @Column(name = "token_version", nullable = false)
+    private Integer tokenVersion = 0;
+
     @Column(name = "deleted_at")
     private Instant deletedAt;
 
@@ -128,4 +132,9 @@ public class User {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+    public Integer getTokenVersion() { return tokenVersion != null ? tokenVersion : 0; }
+    public void setTokenVersion(Integer tokenVersion) { this.tokenVersion = tokenVersion; }
+
+    /** Revokes every token issued so far. */
+    public void bumpTokenVersion() { this.tokenVersion = getTokenVersion() + 1; }
 }

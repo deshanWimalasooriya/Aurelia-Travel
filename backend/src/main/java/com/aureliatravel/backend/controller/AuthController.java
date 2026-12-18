@@ -2,6 +2,7 @@ package com.aureliatravel.backend.controller;
 
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -34,8 +35,8 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    public Map<String, Object> logout(HttpServletResponse response) {
-        return authService.logout(response);
+    public Map<String, Object> logout(@AuthenticationPrincipal AuthUserPrincipal principal, HttpServletResponse response) {
+        return authService.logout(principal, response);
     }
 
     @GetMapping("/me")
@@ -53,15 +54,34 @@ public class AuthController {
             @AuthenticationPrincipal AuthUserPrincipal principal,
             @RequestBody Map<String, Object> req
     ) {
-        return authService.verifyEnable2fa(principal, String.valueOf(req.getOrDefault("code", "")));
+        return authService.verifyEnable2fa(principal, code(req));
     }
 
+    @PostMapping("/2fa/disable")
+    public Map<String, Object> disable2fa(
+            @AuthenticationPrincipal AuthUserPrincipal principal,
+            @RequestBody Map<String, Object> req
+    ) {
+        return authService.disable2fa(principal, String.valueOf(req.getOrDefault("password", "")), code(req));
+    }
+
+    /**
+     * Second login step. Needs the 2FA ticket from /login (body field {@code twoFactorToken} or the
+     * aurelia_2fa cookie); a user id or email alone is no longer accepted.
+     */
     @PostMapping("/verify-2fa-login")
-    public Map<String, Object> verifyLogin2fa(@RequestBody Map<String, Object> req, HttpServletResponse response) {
-        Long userId = req.get("userId") != null ? Long.parseLong(String.valueOf(req.get("userId"))) : null;
-        String email = req.get("email") != null ? String.valueOf(req.get("email")) : "";
-        String code = String.valueOf(req.getOrDefault("code", req.getOrDefault("token", "")));
-        return authService.verifyLogin2faByEmailOrId(userId, email, code, response);
+    public Map<String, Object> verifyLogin2fa(
+            @RequestBody Map<String, Object> req,
+            HttpServletRequest request,
+            HttpServletResponse response
+    ) {
+        return authService.verifyLogin2fa(AuthService.resolveTwoFactorToken(req, request), code(req), response);
+    }
+
+    /** The frontend sends the 6-digit code as "token" on some screens and "code" on others. */
+    private static String code(Map<String, Object> req) {
+        Object val = req.get("code") != null ? req.get("code") : req.get("token");
+        return val == null ? "" : String.valueOf(val);
     }
 
     @GetMapping("/verify-email/{token}")
