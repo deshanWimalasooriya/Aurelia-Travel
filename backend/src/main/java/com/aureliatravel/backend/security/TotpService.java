@@ -31,18 +31,29 @@ public class TotpService {
     }
 
     public boolean verifyCode(String base32Secret, String code) {
-        if (base32Secret == null || code == null || !code.matches("\\d{6}")) {
-            return false;
+        return matchStep(base32Secret, code) >= 0;
+    }
+
+    /**
+     * Returns the 30-second time step the code belongs to (current step ±1), or -1 if it matches none.
+     * Callers use the step to reject a code that was already used (replay).
+     */
+    public long matchStep(String base32Secret, String code) {
+        if (base32Secret == null || base32Secret.isBlank() || code == null || !code.matches("\\d{6}")) {
+            return -1;
         }
         long currentBucket = Instant.now().getEpochSecond() / 30L;
         byte[] secretBytes = decodeBase32(base32Secret);
+        byte[] given = code.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        long matched = -1;
         for (long offset = -1; offset <= 1; offset++) {
             String candidate = generateCodeForBucket(secretBytes, currentBucket + offset);
-            if (candidate.equals(code)) {
-                return true;
+            // Constant-time compare; keep looping so timing doesn't reveal which step matched.
+            if (java.security.MessageDigest.isEqual(candidate.getBytes(java.nio.charset.StandardCharsets.US_ASCII), given)) {
+                matched = currentBucket + offset;
             }
         }
-        return false;
+        return matched;
     }
 
     private String generateCodeForBucket(byte[] secret, long bucket) {

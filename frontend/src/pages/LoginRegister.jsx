@@ -30,6 +30,8 @@ export default function Auth(){
   // --- 2FA STATES ---
   const [requires2FA, setRequires2FA] = useState(false)
   const [twoFactorCode, setTwoFactorCode] = useState('')
+  // Short-lived ticket from the password (or Google) step; the backend needs it with the 2FA code.
+  const [twoFactorToken, setTwoFactorToken] = useState(null)
 
   // --- FORGOT PASSWORD STATES ---
   const [forgotStep, setForgotStep] = useState(1) // 1: Email, 2: Code, 3: New Pass
@@ -70,6 +72,12 @@ export default function Auth(){
             token: credentialResponse.credential
         }, { withCredentials: true }); // Crucial for HTTP-Only cookies
 
+        if (res.data?.requires2FA) {
+            setTwoFactorToken(res.data.twoFactorToken || null);
+            setMode('login');
+            setRequires2FA(true);
+            return;
+        }
         if (res.data?.token) {
             localStorage.setItem('token', res.data.token);
         }
@@ -111,8 +119,8 @@ export default function Auth(){
                 setLoading(false);
                 return;
             }
-            if (form.password.length < 6) {
-                setError("Password must be at least 6 characters");
+            if (form.password.length < 8) {
+                setError("Password must be at least 8 characters");
                 setLoading(false);
                 return;
             }
@@ -146,8 +154,8 @@ export default function Auth(){
             setLoading(false)
             return
         }
-        if (form.password.length < 6) {
-            setError("Password must be at least 6 characters")
+        if (form.password.length < 8) {
+            setError("Password must be at least 8 characters")
             setLoading(false)
             return
         }
@@ -164,6 +172,7 @@ export default function Auth(){
             });
 
             if (response.data.requires2FA) {
+                setTwoFactorToken(response.data.twoFactorToken || null);
                 setRequires2FA(true);
                 setLoading(false);
                 return; 
@@ -177,8 +186,8 @@ export default function Auth(){
             }
         } else {
             const twoFaRes = await axios.post(`${import.meta.env.VITE_API_URL || 'http://localhost:8080/api'}/auth/verify-2fa-login`, {
-                email: form.email,
-                token: twoFactorCode
+                twoFactorToken,
+                code: twoFactorCode
             }, {
                 withCredentials: true
             });

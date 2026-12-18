@@ -2,10 +2,12 @@ package com.aureliatravel.backend.service;
 
 import com.aureliatravel.backend.entity.User;
 import com.aureliatravel.backend.repository.UserRepository;
+import com.aureliatravel.backend.security.AttemptLimiter;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.security.JwtService;
 import com.aureliatravel.backend.security.TotpService;
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,50 +19,81 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
- * Handles registration, login, Google OAuth verification, TOTP 2FA, cookies, and password resets.
+ * Handles registration, login, Google sign-in, TOTP 2FA, session cookies, and password resets.
+ *
+ * <p>Security rules (see the NS-xx findings):
+ * <ul>
+ *   <li>Self-registration always creates a USER; the client cannot pick a role (NS-03).</li>
+ *   <li>With 2FA enabled, a correct password yields only a 5-minute 2FA ticket; the session is issued
+ *       after the code is checked against that ticket (NS-09).</li>
+ *   <li>Short codes (2FA, reset) are limited per account and compared in constant time (NS-09).</li>
+ *   <li>Logout and password reset bump token_version, revoking every existing session (NS-10).</li>
+ *   <li>Google sign-in fails closed without a client ID and needs a verified email (NS-11).</li>
+ * </ul>
  */
 @Service
 public class AuthService {
+
+    public static final String TWO_FACTOR_COOKIE = "aurelia_2fa";
+    static final int MIN_PASSWORD_LENGTH = 8;
+    /** BCrypt only uses the first 72 bytes; Spring Security rejects longer input. */
+    static final int MAX_PASSWORD_BYTES = 72;
+    private static final Pattern EMAIL = Pattern.compile("^[^@\\s]{1,64}@[^@\\s]+\\.[^@\\s]{2,}$");
+    private static final Set<String> GOOGLE_ISSUERS = Set.of("accounts.google.com", "https://accounts.google.com");
+    private static final String INVALID_2FA = "Invalid 2FA code";
+    private static final String TOO_MANY_ATTEMPTS = "Too many attempts. Please wait 15 minutes and try again.";
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final TotpService totpService;
+    private final AttemptLimiter attemptLimiter;
     private final RestClient restClient;
     private final String googleClientId;
     private final String cookieName;
     private final boolean cookieSecure;
-    private final long expirationMs;
     private final SecureRandom random = new SecureRandom();
+    /** Last accepted TOTP time step per user, so one code cannot be used twice (replay). */
+    private final Map<Long, Long> lastTotpStep = new ConcurrentHashMap<>();
+    /** Compared against when the email is unknown, so response time doesn't reveal registered emails. */
+    private final String dummyPasswordHash;
 
     public AuthService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             TotpService totpService,
+            AttemptLimiter attemptLimiter,
             @Qualifier("genericRestClient") RestClient restClient,
             @Value("${aurelia.google.client-id:}") String googleClientId,
             @Value("${aurelia.jwt.cookie-name:token}") String cookieName,
-            @Value("${aurelia.jwt.cookie-secure:false}") boolean cookieSecure,
-            @Value("${aurelia.jwt.expiration-ms:604800000}") long expirationMs
+            @Value("${aurelia.jwt.cookie-secure:false}") boolean cookieSecure
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.totpService = totpService;
+        this.attemptLimiter = attemptLimiter;
         this.restClient = restClient;
         this.googleClientId = googleClientId;
         this.cookieName = cookieName;
         this.cookieSecure = cookieSecure;
-        this.expirationMs = expirationMs;
+        this.dummyPasswordHash = passwordEncoder.encode(UUID.randomUUID().toString());
     }
+
+    // ------------------------------------------------------------------ registration & login
 
     @Transactional
     public Map<String, Object> register(Map<String, Object> req, HttpServletResponse response) {
@@ -69,11 +102,11 @@ public class AuthService {
         String username = str(req.get("username"));
         String firstName = str(req.get("first_name"), str(req.get("firstName"), !username.isBlank() ? username.split("\\s+")[0] : "Traveler"));
         String lastName = str(req.get("last_name"), str(req.get("lastName"), username.contains(" ") ? username.substring(username.indexOf(' ') + 1) : ""));
-        String role = AuthUserPrincipal.normalizeRole(str(req.get("role"), "USER"));
 
-        if (email.isBlank() || password.length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Valid email and password (min 6 chars) are required");
+        if (email.length() > 255 || !EMAIL.matcher(email).matches()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A valid email address is required");
         }
+        validatePasswordPolicy(password);
         if (userRepository.existsByEmailAndDeletedAtIsNull(email)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Email is already registered");
         }
@@ -81,11 +114,13 @@ public class AuthService {
         User user = new User();
         user.setEmail(email);
         user.setPasswordHash(passwordEncoder.encode(password));
-        user.setFirstName(firstName);
-        user.setLastName(lastName.isBlank() ? "Guest" : lastName);
-        user.setPhone(str(req.get("phone")));
-        user.setCountry(str(req.get("country"), "Sri Lanka"));
-        user.setRole("ADMIN".equals(role) ? "USER" : role);
+        user.setFirstName(truncate(firstName, 100));
+        user.setLastName(truncate(lastName.isBlank() ? "Guest" : lastName, 100));
+        user.setPhone(truncate(str(req.get("phone")), 50));
+        user.setCountry(truncate(str(req.get("country"), "Sri Lanka"), 100));
+        // NS-03: never trust a client-supplied role. Becoming a hotel manager is a separate flow.
+        user.setRole("USER");
+        // NS-16 (open): stays auto-verified until an email provider is configured to deliver links.
         user.setIsVerified(true);
         user.setVerificationToken(UUID.randomUUID().toString());
         user = userRepository.save(user);
@@ -98,23 +133,20 @@ public class AuthService {
         String email = str(req.get("email")).toLowerCase();
         String password = str(req.get("password"));
 
-        User user = userRepository.findByEmailAndDeletedAtIsNull(email)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
-
-        if (Boolean.FALSE.equals(user.getIsActive())) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is suspended");
+        User user = userRepository.findByEmailAndDeletedAtIsNull(email).orElse(null);
+        boolean passwordOk = user != null && user.getPasswordHash() != null
+                && passwordEncoder.matches(password, user.getPasswordHash());
+        if (user == null) {
+            passwordEncoder.matches(password, dummyPasswordHash);
         }
-        if (user.getPasswordHash() == null || !passwordEncoder.matches(password, user.getPasswordHash())) {
+        if (!passwordOk) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password");
         }
+        // Checked after the password, so the suspended state isn't revealed to someone without it.
+        requireActive(user);
 
         if (Boolean.TRUE.equals(user.getIsTwoFactorEnabled())) {
-            return Map.of(
-                    "success", true,
-                    "requires2FA", true,
-                    "userId", user.getId(),
-                    "message", "2FA verification required"
-            );
+            return twoFactorChallenge(user, response);
         }
 
         String token = issueCookieAndToken(user, response);
@@ -123,6 +155,10 @@ public class AuthService {
 
     @Transactional
     public Map<String, Object> googleLogin(Map<String, Object> req, HttpServletResponse response) {
+        if (googleClientId == null || googleClientId.isBlank()) {
+            // NS-11: without an audience to check, any Google token for any app would be accepted.
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Google sign-in is not configured");
+        }
         String credential = str(req.get("credential"), str(req.get("token")));
         if (credential.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Google ID token is required");
@@ -130,21 +166,21 @@ public class AuthService {
 
         Map<String, Object> tokenInfo;
         try {
-            tokenInfo = restClient.get()
-                    .uri("https://oauth2.googleapis.com/tokeninfo?id_token=" + credential)
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {});
+            tokenInfo = fetchGoogleTokenInfo(credential);
         } catch (Exception ex) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Failed to verify Google token");
         }
-
         if (tokenInfo == null || tokenInfo.get("email") == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token");
         }
-
-        String aud = str(tokenInfo.get("aud"));
-        if (googleClientId != null && !googleClientId.isBlank() && !googleClientId.equals(aud)) {
+        if (!googleClientId.equals(str(tokenInfo.get("aud")))) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google token audience mismatch");
+        }
+        if (!GOOGLE_ISSUERS.contains(str(tokenInfo.get("iss")))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Google token issuer");
+        }
+        if (!"true".equalsIgnoreCase(str(tokenInfo.get("email_verified")))) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Google account email is not verified");
         }
 
         String email = str(tokenInfo.get("email")).toLowerCase();
@@ -156,44 +192,59 @@ public class AuthService {
         User user = userRepository.findByEmailAndDeletedAtIsNull(email).orElseGet(() -> {
             User created = new User();
             created.setEmail(email);
-            created.setFirstName(firstName);
-            created.setLastName(lastName.isBlank() ? "User" : lastName);
-            created.setAvatarUrl(picture);
+            created.setFirstName(truncate(firstName, 100));
+            created.setLastName(truncate(lastName.isBlank() ? "User" : lastName, 100));
+            created.setAvatarUrl(picture.startsWith("https://") ? picture : null);
             created.setGoogleId(sub);
             created.setRole("USER");
             created.setIsVerified(true);
             return userRepository.save(created);
         });
 
+        requireActive(user);
+
         if (user.getGoogleId() == null && !sub.isBlank()) {
             user.setGoogleId(sub);
-            if (user.getAvatarUrl() == null && !picture.isBlank()) {
+            if (user.getAvatarUrl() == null && picture.startsWith("https://")) {
                 user.setAvatarUrl(picture);
             }
             userRepository.save(user);
+        }
+
+        // NS-11: Google sign-in must not bypass the account's second factor.
+        if (Boolean.TRUE.equals(user.getIsTwoFactorEnabled())) {
+            return twoFactorChallenge(user, response);
         }
 
         String token = issueCookieAndToken(user, response);
         return authSuccessPayload(user, token, "Google login successful");
     }
 
-    public Map<String, Object> logout(HttpServletResponse response) {
-        Cookie cookie = new Cookie(cookieName, "");
-        cookie.setHttpOnly(true);
-        cookie.setSecure(cookieSecure);
-        cookie.setPath("/");
-        cookie.setMaxAge(0);
-        response.addCookie(cookie);
+    /** Calls Google's tokeninfo endpoint. Separate method so tests can stub the network call. */
+    Map<String, Object> fetchGoogleTokenInfo(String credential) {
+        return restClient.get()
+                .uri("https://oauth2.googleapis.com/tokeninfo?id_token={credential}", credential)
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {});
+    }
+
+    @Transactional
+    public Map<String, Object> logout(AuthUserPrincipal principal, HttpServletResponse response) {
+        if (principal != null) {
+            // NS-10: revoke the session on the server, not just in this browser.
+            userRepository.findByIdAndDeletedAtIsNull(principal.getId()).ifPresent(user -> {
+                user.bumpTokenVersion();
+                userRepository.save(user);
+            });
+        }
+        clearCookie(response, cookieName, "/");
+        clearCookie(response, TWO_FACTOR_COOKIE, "/api/auth");
         return Map.of("success", true, "message", "Logged out successfully");
     }
 
     public Map<String, Object> currentUser(AuthUserPrincipal principal) {
         if (principal == null) {
-            Map<String, Object> unauth = new LinkedHashMap<>();
-            unauth.put("success", false);
-            unauth.put("authenticated", false);
-            unauth.put("data", null);
-            return unauth;
+            return unauthenticated();
         }
         return userRepository.findByIdAndDeletedAtIsNull(principal.getId())
                 .map(user -> {
@@ -204,18 +255,18 @@ public class AuthService {
                     body.put("user", toSafeUserMap(user));
                     return body;
                 })
-                .orElseGet(() -> {
-                    Map<String, Object> unauth = new LinkedHashMap<>();
-                    unauth.put("success", false);
-                    unauth.put("authenticated", false);
-                    unauth.put("data", null);
-                    return unauth;
-                });
+                .orElseGet(this::unauthenticated);
     }
+
+    // ------------------------------------------------------------------ two-factor authentication
 
     @Transactional
     public Map<String, Object> generate2fa(AuthUserPrincipal principal) {
         User user = requireUser(principal);
+        if (Boolean.TRUE.equals(user.getIsTwoFactorEnabled())) {
+            // NS-25: silently replacing an active secret would lock the owner out.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Two-factor authentication is already enabled. Disable it first.");
+        }
         String secret = totpService.generateBase32Secret();
         user.setTwoFactorSecret(secret);
         userRepository.save(user);
@@ -229,26 +280,108 @@ public class AuthService {
     @Transactional
     public Map<String, Object> verifyEnable2fa(AuthUserPrincipal principal, String code) {
         User user = requireUser(principal);
-        if (!totpService.verifyCode(user.getTwoFactorSecret(), code)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid 2FA verification code");
+        if (Boolean.TRUE.equals(user.getIsTwoFactorEnabled())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Two-factor authentication is already enabled");
         }
+        checkTotp(user, code, "2fa-enable:" + user.getId(), HttpStatus.BAD_REQUEST);
         user.setIsTwoFactorEnabled(true);
         userRepository.save(user);
         return Map.of("success", true, "message", "Two-factor authentication enabled");
     }
 
-    public Map<String, Object> verifyLogin2faByEmailOrId(Long userId, String email, String code, HttpServletResponse response) {
-        User user = userId != null
-                ? userRepository.findByIdAndDeletedAtIsNull(userId)
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"))
-                : userRepository.findByEmailAndDeletedAtIsNull(email.toLowerCase())
-                        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        if (!totpService.verifyCode(user.getTwoFactorSecret(), code)) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid 2FA code");
+    @Transactional
+    public Map<String, Object> disable2fa(AuthUserPrincipal principal, String password, String code) {
+        User user = requireUser(principal);
+        if (!Boolean.TRUE.equals(user.getIsTwoFactorEnabled())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Two-factor authentication is not enabled");
         }
+        if (user.getPasswordHash() != null && !passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Current password is incorrect");
+        }
+        checkTotp(user, code, "2fa-disable:" + user.getId(), HttpStatus.UNAUTHORIZED);
+        user.setIsTwoFactorEnabled(false);
+        user.setTwoFactorSecret(null);
+        userRepository.save(user);
+        return Map.of("success", true, "message", "Two-factor authentication disabled");
+    }
+
+    /**
+     * Second step of a 2FA login. Requires the ticket issued by a correct password (or Google
+     * sign-in) within the last 5 minutes; a user id or email alone is not enough (NS-09).
+     */
+    public Map<String, Object> verifyLogin2fa(String twoFactorToken, String code, HttpServletResponse response) {
+        if (twoFactorToken == null || twoFactorToken.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Your sign-in session expired. Please sign in again.");
+        }
+        JwtService.VerifiedToken ticket;
+        try {
+            ticket = jwtService.verify(twoFactorToken, JwtService.TYPE_TWO_FACTOR);
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Your sign-in session expired. Please sign in again.");
+        }
+        User user = userRepository.findByIdAndDeletedAtIsNull(ticket.userId())
+                .filter(u -> u.getTokenVersion() == ticket.tokenVersion())
+                .filter(u -> Boolean.TRUE.equals(u.getIsTwoFactorEnabled()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Your sign-in session expired. Please sign in again."));
+        requireActive(user);
+
+        checkTotp(user, code, "2fa-login:" + user.getId(), HttpStatus.UNAUTHORIZED);
+
+        clearCookie(response, TWO_FACTOR_COOKIE, "/api/auth");
         String token = issueCookieAndToken(user, response);
         return authSuccessPayload(user, token, "2FA verification successful");
     }
+
+    /** Reads the 2FA ticket from the request body or, failing that, the {@value #TWO_FACTOR_COOKIE} cookie. */
+    public static String resolveTwoFactorToken(Map<String, Object> body, HttpServletRequest request) {
+        Object fromBody = body != null ? body.get("twoFactorToken") : null;
+        if (fromBody != null && !String.valueOf(fromBody).isBlank()) {
+            return String.valueOf(fromBody);
+        }
+        if (request.getCookies() != null) {
+            for (Cookie c : request.getCookies()) {
+                if (TWO_FACTOR_COOKIE.equals(c.getName())) {
+                    return c.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private Map<String, Object> twoFactorChallenge(User user, HttpServletResponse response) {
+        String ticket = jwtService.generateTwoFactorToken(user.getId(), user.getTokenVersion());
+        Cookie cookie = new Cookie(TWO_FACTOR_COOKIE, ticket);
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath("/api/auth");
+        cookie.setMaxAge((int) (JwtService.TWO_FACTOR_TTL_MS / 1000L));
+        response.addCookie(cookie);
+        // The ticket is also returned in the body because the deployed frontend and API are on
+        // different sites, where browsers may not send the cookie back.
+        return Map.of(
+                "success", true,
+                "requires2FA", true,
+                "twoFactorToken", ticket,
+                "message", "2FA verification required"
+        );
+    }
+
+    /** Checks a TOTP code with per-account lockout and replay protection; throws on failure. */
+    private void checkTotp(User user, String code, String limiterKey, HttpStatus failureStatus) {
+        if (attemptLimiter.isBlocked(limiterKey)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_ATTEMPTS);
+        }
+        long step = totpService.matchStep(user.getTwoFactorSecret(), code == null ? null : code.trim());
+        Long lastStep = lastTotpStep.get(user.getId());
+        if (step < 0 || (lastStep != null && step <= lastStep)) {
+            attemptLimiter.recordFailure(limiterKey);
+            throw new ResponseStatusException(failureStatus, INVALID_2FA);
+        }
+        lastTotpStep.put(user.getId(), step);
+        attemptLimiter.reset(limiterKey);
+    }
+
+    // ------------------------------------------------------------------ email verification & reset
 
     @Transactional
     public Map<String, Object> verifyEmail(String token) {
@@ -267,45 +400,106 @@ public class AuthService {
             user.setResetOtp(otp);
             user.setResetOtpExpiry(Instant.now().plusSeconds(900));
             userRepository.save(user);
+            attemptLimiter.reset(resetKey(user.getEmail()));
+            // NS-16 (open): the code is not delivered yet; an email provider must be wired up.
         });
         return Map.of("success", true, "message", "If that email exists, a reset code has been generated");
     }
 
+    @Transactional
     public Map<String, Object> verifyResetCode(String email, String code) {
-        User user = userRepository.findByEmailAndDeletedAtIsNull(email.toLowerCase())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid reset code"));
-        if (user.getResetOtp() == null || !user.getResetOtp().equals(code)
-                || user.getResetOtpExpiry() == null || user.getResetOtpExpiry().isBefore(Instant.now())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expired or invalid reset code");
-        }
+        checkResetCode(email, code);
         return Map.of("success", true, "message", "Code verified");
     }
 
     @Transactional
     public Map<String, Object> resetPassword(String email, String code, String newPassword) {
-        verifyResetCode(email, code);
-        if (newPassword == null || newPassword.length() < 6) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least 6 characters");
-        }
-        User user = userRepository.findByEmailAndDeletedAtIsNull(email.toLowerCase()).orElseThrow();
+        User user = checkResetCode(email, code);
+        validatePasswordPolicy(newPassword);
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setResetOtp(null);
         user.setResetOtpExpiry(null);
+        // NS-10: a password reset signs out every existing session.
+        user.bumpTokenVersion();
         userRepository.save(user);
+        attemptLimiter.reset(resetKey(user.getEmail()));
         return Map.of("success", true, "message", "Password reset successful");
+    }
+
+    /**
+     * Validates a reset code. Five wrong codes destroy the pending code, so brute force has to
+     * start over with a new code each time (NS-09).
+     */
+    private User checkResetCode(String email, String code) {
+        String key = resetKey(email);
+        User user = userRepository.findByEmailAndDeletedAtIsNull(email.toLowerCase())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expired or invalid reset code"));
+        if (attemptLimiter.isBlocked(key)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_ATTEMPTS);
+        }
+        boolean valid = user.getResetOtp() != null && code != null
+                && MessageDigest.isEqual(user.getResetOtp().getBytes(StandardCharsets.UTF_8), code.trim().getBytes(StandardCharsets.UTF_8))
+                && user.getResetOtpExpiry() != null && user.getResetOtpExpiry().isAfter(Instant.now());
+        if (!valid) {
+            if (attemptLimiter.recordFailure(key) && user.getResetOtp() != null) {
+                user.setResetOtp(null);
+                user.setResetOtpExpiry(null);
+                userRepository.save(user);
+            }
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expired or invalid reset code");
+        }
+        return user;
+    }
+
+    private static String resetKey(String email) {
+        return "reset:" + (email == null ? "" : email.trim().toLowerCase());
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    static void validatePasswordPolicy(String password) {
+        if (password == null || password.length() < MIN_PASSWORD_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password must be at least " + MIN_PASSWORD_LENGTH + " characters");
+        }
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Password is too long (max 72 bytes)");
+        }
+    }
+
+    private void requireActive(User user) {
+        if (!Boolean.TRUE.equals(user.getIsActive())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is suspended");
+        }
     }
 
     private String issueCookieAndToken(User user, HttpServletResponse response) {
         String token = jwtService.generateToken(
-                user.getId(), user.getEmail(), user.getRole(), user.getFirstName(), user.getLastName()
+                user.getId(), user.getEmail(), user.getRole(), user.getFirstName(), user.getLastName(), user.getTokenVersion()
         );
         Cookie cookie = new Cookie(cookieName, token);
         cookie.setHttpOnly(true);
         cookie.setSecure(cookieSecure);
         cookie.setPath("/");
-        cookie.setMaxAge((int) (expirationMs / 1000L));
+        cookie.setMaxAge((int) (jwtService.getExpirationMs() / 1000L));
         response.addCookie(cookie);
         return token;
+    }
+
+    private void clearCookie(HttpServletResponse response, String name, String path) {
+        Cookie cookie = new Cookie(name, "");
+        cookie.setHttpOnly(true);
+        cookie.setSecure(cookieSecure);
+        cookie.setPath(path);
+        cookie.setMaxAge(0);
+        response.addCookie(cookie);
+    }
+
+    private Map<String, Object> unauthenticated() {
+        Map<String, Object> unauth = new LinkedHashMap<>();
+        unauth.put("success", false);
+        unauth.put("authenticated", false);
+        unauth.put("data", null);
+        return unauth;
     }
 
     public Map<String, Object> toSafeUserMap(User user) {
@@ -360,6 +554,10 @@ public class AuthService {
         }
         return userRepository.findByIdAndDeletedAtIsNull(principal.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 
     private String str(Object obj) {
