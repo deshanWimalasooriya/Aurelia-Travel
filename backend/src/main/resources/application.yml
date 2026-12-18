@@ -37,6 +37,10 @@ spring:
 
 aurelia:
   frontend-origin: ${FRONTEND_ORIGIN:http://localhost:5173}
+  images:
+    # Extra hosts (comma-separated) allowed in stored image URLs, besides Unsplash, Cloudinary,
+    # Google avatars and the SUPABASE_URL host (NS-28).
+    allowed-hosts: ${ALLOWED_IMAGE_HOSTS:}
   rate-limit:
     # Proxies in front of the API that append to X-Forwarded-For (1 for a typical PaaS load
     # balancer). 0 = use the socket address. Too high lets clients spoof their IP (NS-17).

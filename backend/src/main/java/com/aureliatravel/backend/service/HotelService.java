@@ -3,6 +3,7 @@ package com.aureliatravel.backend.service;
 import com.aureliatravel.backend.entity.*;
 import com.aureliatravel.backend.repository.*;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import org.jsoup.Jsoup;
 import org.jsoup.safety.Safelist;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,14 @@ import java.util.*;
  */
 @Service
 public class HotelService {
+
+    /** NS-28: image URL allow-list; defaults apply when not injected (unit tests). */
+    private ImageUrlPolicy imageUrlPolicy = ImageUrlPolicy.defaults();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setImageUrlPolicy(ImageUrlPolicy imageUrlPolicy) {
+        this.imageUrlPolicy = imageUrlPolicy;
+    }
 
     private final HotelRepository hotelRepository;
     private final HotelImageRepository hotelImageRepository;
@@ -182,7 +191,7 @@ public class HotelService {
                         : String.valueOf(imgObj);
                 HotelImage img = new HotelImage();
                 img.setHotelId(hotel.getId());
-                img.setImageUrl(url);
+                img.setImageUrl(imageUrlPolicy.requireAllowed(url, "Hotel image"));
                 img.setIsPrimary(idx == 0);
                 img.setDisplayOrder(idx++);
                 hotelImageRepository.save(img);

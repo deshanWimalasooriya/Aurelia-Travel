@@ -7,6 +7,7 @@ import com.aureliatravel.backend.repository.MlFeedbackLogRepository;
 import com.aureliatravel.backend.repository.SavedTripRepository;
 import com.aureliatravel.backend.repository.TripItemRepository;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
+import com.aureliatravel.backend.security.ImageUrlPolicy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +23,14 @@ import java.util.*;
  */
 @Service
 public class TripService {
+
+    /** NS-28: image URL allow-list; defaults apply when not injected (unit tests). */
+    private ImageUrlPolicy imageUrlPolicy = ImageUrlPolicy.defaults();
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setImageUrlPolicy(ImageUrlPolicy imageUrlPolicy) {
+        this.imageUrlPolicy = imageUrlPolicy;
+    }
 
     private static final double GPS_PROXIMITY_RADIUS_KM = 2.5;
 
@@ -572,7 +581,9 @@ public class TripService {
                         item.setDurationMins(intVal(itemMap.get("durationMins"), 90));
                         item.setEstimatedCostUsd(decVal(itemMap.get("costUSD"), itemMap.get("cost"), decVal(itemMap.get("estimated_cost_usd"), null, BigDecimal.ZERO)));
                         item.setCustomNotes(str(itemMap.get("notes"), str(itemMap.get("custom_notes"), str(itemMap.get("description"), ""))));
-                        item.setImageUrl(str(itemMap.get("image_url"), str(itemMap.get("image"), "")));
+                        // Images come from the client; keep only approved ones, otherwise show none.
+                        String itemImage = imageUrlPolicy.allowedOrNull(str(itemMap.get("image_url"), str(itemMap.get("image"), "")));
+                        item.setImageUrl(itemImage != null ? itemImage : "");
                         newItems.add(item);
                     }
                 }

@@ -110,8 +110,8 @@ class HotelCreationAndManagementTest {
                 "latitude", "6.8667",
                 "longitude", "81.0466",
                 "images", List.of(
-                        Map.of("url", "https://cdn.example/main.jpg"),
-                        Map.of("url", "https://cdn.example/pool.jpg")
+                        Map.of("url", "https://res.cloudinary.com/aurelia/image/upload/main.jpg"),
+                        Map.of("url", "https://res.cloudinary.com/aurelia/image/upload/pool.jpg")
                 )
         );
 
@@ -313,6 +313,24 @@ class HotelCreationAndManagementTest {
 
         assertEquals(false, data.get("is_active"),
                 "AUDIT BUG MED-01: HotelService.applyHotelFields ignores is_active updates from SuperHotels/DashboardHotels.");
+    }
+
+    @Test
+    void createHotelRejectsImageUrlsOutsideTheAllowList() {
+        when(hotelRepository.save(any(Hotel.class))).thenAnswer(inv -> {
+            Hotel h = inv.getArgument(0);
+            h.setId(102L);
+            return h;
+        });
+        Map<String, Object> req = Map.of(
+                "name", "Tracker Inn",
+                "city", "Ella",
+                "images", List.of(Map.of("url", "javascript:alert(document.cookie)"))
+        );
+        // NS-28: stored image URLs must be https on an approved host.
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> hotelService.createHotel(req, managerA));
+        verify(hotelImageRepository, never()).save(any(HotelImage.class));
     }
 
     @Test
