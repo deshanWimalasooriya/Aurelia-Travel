@@ -323,8 +323,10 @@ class HotelCreationAndManagementTest {
                 "file", "xss.svg", "image/svg+xml", "<svg onload='alert(1)'></svg>".getBytes()
         );
 
-        assertThrows(IllegalArgumentException.class, () ->
-                        storageService.uploadMedia(maliciousSvg, "hotels"),
+        // Rejections are ResponseStatusException (400) so the reason reaches the user (NS-15/NS-23).
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () ->
+                        storageService.uploadMedia(maliciousSvg, "hotels",
+                                new com.aureliatravel.backend.security.AuthUserPrincipal(5L, "m@x.test", "HOTEL_MANAGER", "M", "M")),
                 "AUDIT BUG HIGH-01: SupabaseStorageService accepts unvalidated SVG/script uploads without MIME allowlist.");
     }
 }
