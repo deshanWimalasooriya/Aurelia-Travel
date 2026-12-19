@@ -81,6 +81,10 @@ public class Booking {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private String guestTokenHash;
 
+    /** Last moment the guest can cancel; null on bookings made before this was recorded. */
+    @Column(name = "cancel_until")
+    private Instant cancelUntil;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -92,6 +96,8 @@ public class Booking {
         this.updatedAt = Instant.now();
     }
 
+    public Instant getCancelUntil() { return cancelUntil; }
+    public void setCancelUntil(Instant cancelUntil) { this.cancelUntil = cancelUntil; }
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
     public String getBookingReference() { return bookingReference; }
