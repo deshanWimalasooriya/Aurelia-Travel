@@ -141,4 +141,14 @@ class HotelDetailsFieldsTest {
         assertFalse(service.toHotelSummary(hotel).containsKey("phone"));
         assertEquals("stay@teahouse.example", service.getHotelDetails(5L, null).get("email"));
     }
+
+    @Test
+    void descriptionKeepsFormattingAndDropsScripts() {
+        update(Map.of("description", "<b>Cosy</b><div>Line two</div><img src=x onerror=alert(1)><script>alert(1)</script>"));
+        assertEquals("<b>Cosy</b><div>Line two</div>", hotel.getDescription());
+        assertEquals("Cosy Line two", HotelService.plainText(hotel.getDescription()));
+
+        update(Map.of("description", "First line\nSecond line"));
+        assertEquals("First line\nSecond line", hotel.getDescription());
+    }
 }

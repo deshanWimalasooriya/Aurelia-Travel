@@ -25,8 +25,9 @@
 
 .mr-response { background: #f8fafc; padding: 16px; border-radius: 12px; border-left: 4px solid var(--color-primary); margin-top: auto; }
 .mr-response-label { font-size: 0.75rem; font-weight: 800; text-transform: uppercase; color: var(--color-primary); margin-bottom: 6px; display: flex; align-items: center; gap: 6px; letter-spacing: 0.5px; }
-.mr-response p { margin: 0; font-size: 0.9rem; color: var(--text-main); line-height: 1.5; }
+.mr-response p { margin: 0; font-size: 0.9rem; color: var(--text-main); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 
+.mr-response + .mr-action-area { margin-top: 16px; }
 .mr-action-area { margin-top: auto; padding-top: 20px; border-top: 1px dashed var(--border-subtle); }
 .mr-reply-box textarea { width: 100%; padding: 12px 16px; border: 1px solid #cbd5e1; border-radius: 8px; font-family: inherit; font-size: 0.95rem; min-height: 100px; margin-bottom: 12px; resize: vertical; outline: none; transition: var(--transition-smooth); background: #fdfdfd; }
 .mr-reply-box textarea:focus { border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1); background: white; }

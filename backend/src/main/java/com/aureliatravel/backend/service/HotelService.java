@@ -5,6 +5,7 @@ import com.aureliatravel.backend.repository.*;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
 import com.aureliatravel.backend.security.ImageUrlPolicy;
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.jsoup.safety.Safelist;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -402,7 +403,13 @@ public class HotelService {
         if (text.length() > MAX_DESCRIPTION_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
         }
-        return Jsoup.clean(text, Safelist.basic());
+        // The editor wraps each new line in a div. Pretty printing is off so plain-text line breaks survive.
+        return Jsoup.clean(text, "", Safelist.basic().addTags("div"), new Document.OutputSettings().prettyPrint(false));
+    }
+
+    /** A description without its formatting, for places that show plain text. */
+    static String plainText(String richText) {
+        return richText == null ? null : Jsoup.parse(richText).text();
     }
 
     private void applyHotelFields(Hotel h, Map<String, Object> req) {
@@ -414,7 +421,7 @@ public class HotelService {
         if (province != null) h.setProvince(String.valueOf(province));
         Object address = req.get("address") != null ? req.get("address") : req.get("address_line_1");
         if (address != null) h.setAddress(String.valueOf(address));
-        if (req.get("description") != null) h.setDescription(String.valueOf(req.get("description")));
+        if (req.get("description") != null) h.setDescription(sanitizeRichText(req.get("description")));
         if (req.get("property_type") != null) h.setPropertyType(String.valueOf(req.get("property_type")));
         if (req.get("star_rating") != null) h.setStarRating(parseInt(req.get("star_rating"), "star_rating", 1, 5));
         if (req.get("latitude") != null) h.setLatitude(new BigDecimal(String.valueOf(req.get("latitude"))));

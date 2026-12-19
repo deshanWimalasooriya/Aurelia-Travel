@@ -23,6 +23,9 @@ public class Review {
     @Column(nullable = false)
     private Integer rating;
 
+    @Column(length = 150)
+    private String title;
+
     @Column(columnDefinition = "TEXT")
     private String comment;
 
@@ -44,6 +47,8 @@ public class Review {
     public void setBookingId(Long bookingId) { this.bookingId = bookingId; }
     public Integer getRating() { return rating; }
     public void setRating(Integer rating) { this.rating = rating; }
+    public String getTitle() { return title; }
+    public void setTitle(String title) { this.title = title; }
     public String getComment() { return comment; }
     public void setComment(String comment) { this.comment = comment; }
     public String getManagerReply() { return managerReply; }

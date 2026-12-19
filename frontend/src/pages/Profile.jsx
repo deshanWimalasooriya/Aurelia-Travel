@@ -1945,7 +1945,7 @@ export default function Profile() {
                                 </div>
                                 <div className="form-group" style={{marginBottom: '16px'}}>
                                     <label style={{display: 'block', marginBottom: '8px', fontWeight: 'bold'}}>Summary</label>
-                                    <input className="form-input" style={{width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-subtle)'}} placeholder="e.g., Amazing stay!" value={reviewForm.title} onChange={e => setReviewForm({...reviewForm, title: e.target.value})} required />
+                                    <input className="form-input" style={{width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid var(--border-subtle)'}} maxLength={150} placeholder="e.g., Amazing stay!" value={reviewForm.title} onChange={e => setReviewForm({...reviewForm, title: e.target.value})} required />
                                 </div>
                                 <div className="form-group" style={{marginBottom: '16px'}}>
                                     <label style={{display: 'block', marginBottom: '8px', fontWeight: 'bold'}}>Details</label>

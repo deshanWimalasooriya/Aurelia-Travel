@@ -46,4 +46,14 @@ public class ReviewController {
     ) {
         return Map.of("success", true, "data", governanceService.addReview(req, principal));
     }
+
+    @PutMapping("/{id}/reply")
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> reply(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> req,
+            @AuthenticationPrincipal AuthUserPrincipal principal
+    ) {
+        return Map.of("success", true, "data", governanceService.replyToReview(id, req.get("reply"), principal));
+    }
 }

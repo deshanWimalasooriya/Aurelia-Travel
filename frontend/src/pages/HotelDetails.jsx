@@ -301,9 +301,13 @@ const handleReserve = () => {
                 {/* --- 1. OVERVIEW, AMENITIES & POLICIES --- */}
                 <div className="section-card">
                     <h2 className="section-title">Experience the Stay</h2>
-                    <p className="description-text">
-                        {hotel.description || "Enjoy a relaxing stay at " + hotel.name + ". This property offers excellent accommodation and services to make your visit memorable."}
-                    </p>
+                    {hotel.description ? (
+                        <div className="description-text" dangerouslySetInnerHTML={{ __html: sanitizeHtml(hotel.description) }} />
+                    ) : (
+                        <p className="description-text">
+                            Enjoy a relaxing stay at {hotel.name}. This property offers excellent accommodation and services to make your visit memorable.
+                        </p>
+                    )}
                     
                     <div className="hotel-info-grid">
                         {/* Column 1: Services & Languages */}

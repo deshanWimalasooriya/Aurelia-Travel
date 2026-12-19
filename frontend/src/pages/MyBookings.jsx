@@ -198,7 +198,7 @@ const MyBookings = () => {
                                 </div>
                                 <div className="form-group">
                                     <label>Summary</label>
-                                    <input className="form-input" placeholder="e.g., Amazing stay!" value={reviewForm.title} onChange={e => setReviewForm({...reviewForm, title: e.target.value})} required />
+                                    <input className="form-input" maxLength={150} placeholder="e.g., Amazing stay!" value={reviewForm.title} onChange={e => setReviewForm({...reviewForm, title: e.target.value})} required />
                                 </div>
                                 <div className="form-group">
                                     <label>Details</label>
