@@ -7,6 +7,7 @@ import {
     CheckCircle2, MinusCircle, List, Clock, Ban, ShieldAlert, FileText
 } from 'lucide-react';
 import api from '../services/api';
+import { uploadImages } from '../services/uploadImages';
 import { useUser } from '../context/userContext';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -221,10 +222,8 @@ export default function PropertyOnboarding() {
 
             let uploadedHotelImages = [];
             if (hotelFiles.length > 0) {
-                const uploadData = new FormData();
-                hotelFiles.forEach(file => uploadData.append('images', file));
-                const res = await api.post('/upload/bulk', uploadData, { headers: { 'Content-Type': 'multipart/form-data' } });
-                uploadedHotelImages = res.data.images.map((img, i) => ({ url: img.url, isPrimary: i === 0 }));
+                const urls = await uploadImages(hotelFiles, 'hotels');
+                uploadedHotelImages = urls.map((url, i) => ({ url, isPrimary: i === 0 }));
             }
 
             const compiledRules = `
@@ -270,10 +269,8 @@ export default function PropertyOnboarding() {
             for (const room of rooms) {
                 let uploadedRoomImages = [];
                 if (room.roomImages && room.roomImages.length > 0) {
-                    const rUploadData = new FormData();
-                    room.roomImages.forEach(file => rUploadData.append('images', file));
-                    const rRes = await api.post('/upload/bulk', rUploadData, { headers: { 'Content-Type': 'multipart/form-data' } });
-                    uploadedRoomImages = rRes.data.images.map((img, i) => ({ url: img.url, isPrimary: i === 0 }));
+                    const roomUrls = await uploadImages(room.roomImages, 'rooms');
+                    uploadedRoomImages = roomUrls.map((url, i) => ({ url, isPrimary: i === 0 }));
                 }
 
                 await api.post('/rooms', {

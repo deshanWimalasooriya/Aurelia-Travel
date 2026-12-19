@@ -315,4 +315,30 @@ class AuthServiceSecurityTest {
         assertEquals(403, status(assertThrows(ResponseStatusException.class,
                 () -> s.googleLogin(body("credential", "x"), new MockHttpServletResponse()))));
     }
+
+    @Test
+    void passwordChangeNeedsTheCurrentPasswordAndRevokesOtherSessions() {
+        User user = new User();
+        user.setId(5L);
+        user.setEmail("p@example.com");
+        user.setFirstName("P");
+        user.setLastName("Q");
+        user.setRole("USER");
+        user.setPasswordHash(encoder.encode("current-password"));
+        when(userRepository.findByIdAndDeletedAtIsNull(5L)).thenReturn(Optional.of(user));
+        AuthUserPrincipal principal = new AuthUserPrincipal(5L, "p@example.com", "USER", "P", "Q");
+        AuthService auth = service("");
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+
+        assertThrows(ResponseStatusException.class,
+                () -> auth.changePassword(principal, "wrong", "a-new-password", response));
+        assertTrue(encoder.matches("current-password", user.getPasswordHash()));
+        assertThrows(ResponseStatusException.class,
+                () -> auth.changePassword(null, "current-password", "a-new-password", response));
+
+        assertEquals(true, auth.changePassword(principal, "current-password", "a-new-password", response).get("success"));
+        assertTrue(encoder.matches("a-new-password", user.getPasswordHash()));
+        assertEquals(1, user.getTokenVersion());
+        assertNotNull(response.getHeader("Set-Cookie"), "this browser stays signed in");
+    }
 }

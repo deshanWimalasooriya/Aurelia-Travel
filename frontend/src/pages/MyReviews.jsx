@@ -11,7 +11,7 @@ const MyReviews = () => {
     useEffect(() => {
         const fetchMyReviews = async () => {
             try {
-                const res = await api.get('/reviews/mine');
+                const res = await api.get('/reviews/my-reviews');
                 setReviews(res.data.data || []);
             } catch (err) {
                 console.error("Failed to fetch reviews", err);

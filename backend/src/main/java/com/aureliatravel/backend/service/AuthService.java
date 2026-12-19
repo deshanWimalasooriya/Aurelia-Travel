@@ -426,6 +426,35 @@ public class AuthService {
     }
 
     /**
+     * Changes the password of a signed-in user. Needs the current password, so a borrowed or stolen
+     * session can't take over the account, and signs out every other session.
+     */
+    @Transactional
+    public Map<String, Object> changePassword(
+            AuthUserPrincipal principal, String currentPassword, String newPassword, HttpServletResponse response
+    ) {
+        User user = requireUser(principal);
+        if (user.getPasswordHash() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "This account signs in with Google and has no password to change");
+        }
+        String key = "password-change:" + user.getId();
+        if (attemptLimiter.isBlocked(key)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, TOO_MANY_ATTEMPTS);
+        }
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+            attemptLimiter.recordFailure(key);
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect");
+        }
+        attemptLimiter.reset(key);
+        validatePasswordPolicy(newPassword);
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.bumpTokenVersion();
+        userRepository.save(user);
+        return authSuccessPayload(user, issueCookieAndToken(user, response), "Password changed");
+    }
+
+    /**
      * Validates a reset code. Five wrong codes destroy the pending code, so brute force has to
      * start over with a new code each time (NS-09).
      */
@@ -514,6 +543,14 @@ public class AuthService {
         map.put("email", user.getEmail());
         map.put("phone", user.getPhone());
         map.put("country", user.getCountry());
+        map.put("city", user.getCity());
+        map.put("address_line_1", user.getAddressLine1());
+        map.put("dob", user.getDateOfBirth() == null ? null : user.getDateOfBirth().toString());
+        map.put("currency", user.getCurrency());
+        map.put("language", user.getLanguage());
+        map.put("email_preferences", Map.of(
+                "promos", Boolean.TRUE.equals(user.getEmailPromos()),
+                "bookings", Boolean.TRUE.equals(user.getEmailBookings())));
         map.put("avatar_url", avatar);
         map.put("avatarUrl", avatar);
         map.put("profile_image", avatar);

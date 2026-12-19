@@ -104,12 +104,12 @@ export const authAPI = {
   login: (data) => api.post('/auth/login', data),
   register: (data) => api.post('/auth/register', data),
   logout: () => api.post('/auth/logout'),
+  changePassword: (currentPassword, newPassword) =>
+    api.post('/auth/change-password', { currentPassword, newPassword }),
 };
 
 export const userAPI = {
-  getProfile: (id) => api.get(`/users/${id}`),
-  updateProfile: (id, data) => api.put(`/users/${id}`, data),
-  uploadImage: (id, formData) => api.post(`/users/${id}/upload-image`, formData),
+  updateProfile: (data) => api.put('/users/profile', data),
   upgradeToManager: () => api.put('/users/upgrade-to-manager', {}),
 };
 
@@ -156,6 +156,8 @@ export const tripAPI = {
   updateLocation: (id, coords) => api.patch(`/trips/${id}/location`, coords),
   customizeTrip: (id, data) => api.put(`/trips/${id}/customize`, data),
   deleteTrip: (id) => api.delete(`/trips/${id}`),
+  shareTrip: (id) => api.post(`/trips/${id}/share`),
+  unshareTrip: (id) => api.delete(`/trips/${id}/share`),
   getSharedTrip: (uuid) => api.get(`/trips/shared/${uuid}`),
   sendFeedback: (data) => api.post('/trips/feedback', data),
 };

@@ -9,7 +9,7 @@ import {
   Power, UploadCloud, CheckCircle2, Bath
 } from 'lucide-react';
 import './styles/dashboard-rooms.css';
-import { uploadImageDirectly } from '../../services/cloudinaryUpload';
+import { uploadImages } from '../../services/uploadImages';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 // --- Rich Text Editor ---
@@ -234,14 +234,9 @@ const DashboardRooms = () => {
         const existingImages = formData.images.filter(img => !img.file);
         let uploadedImagesArray = [];
 
-        // ✅ INDUSTRY STANDARD: Parallel Direct-to-Cloud Bulk Uploads
         if (localImages.length > 0) {
-            const uploadPromises = localImages.map(async (img) => {
-                const cloudUrl = await uploadImageDirectly(img.file);
-                return { url: cloudUrl, isPrimary: img.isPrimary };
-            });
-            
-            uploadedImagesArray = await Promise.all(uploadPromises);
+            const urls = await uploadImages(localImages.map(img => img.file), 'rooms');
+            uploadedImagesArray = urls.map((url, index) => ({ url, isPrimary: localImages[index].isPrimary }));
         }
 
         // 2. Assemble Final Images Array

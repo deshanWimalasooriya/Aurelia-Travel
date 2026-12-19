@@ -84,6 +84,20 @@ public class AuthController {
         return val == null ? "" : String.valueOf(val);
     }
 
+    @PostMapping("/change-password")
+    public Map<String, Object> changePassword(
+            @AuthenticationPrincipal AuthUserPrincipal principal,
+            @RequestBody Map<String, Object> req,
+            HttpServletResponse response
+    ) {
+        return authService.changePassword(
+                principal,
+                String.valueOf(req.getOrDefault("currentPassword", "")),
+                String.valueOf(req.getOrDefault("newPassword", "")),
+                response
+        );
+    }
+
     @GetMapping("/verify-email/{token}")
     public Map<String, Object> verifyEmail(@PathVariable String token) {
         return authService.verifyEmail(token);

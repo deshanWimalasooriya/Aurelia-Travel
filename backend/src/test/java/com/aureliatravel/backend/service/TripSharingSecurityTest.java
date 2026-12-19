@@ -132,4 +132,16 @@ class TripSharingSecurityTest {
         assertThrows(ResponseStatusException.class,
                 () -> service.saveTrip(new java.util.HashMap<>(Map.of("id", 17)), stranger));
     }
+
+    @Test
+    void newTripsArePrivateEvenIfTheRequestAsksForPublic() {
+        try {
+            service.saveTrip(new java.util.HashMap<>(Map.of("title", "New", "isPublic", true, "is_public", true)), owner);
+        } catch (RuntimeException ignored) {
+            // Later steps touch mocked collaborators; only the saved flag matters here.
+        }
+        org.mockito.ArgumentCaptor<SavedTrip> saved = org.mockito.ArgumentCaptor.forClass(SavedTrip.class);
+        verify(trips, atLeastOnce()).save(saved.capture());
+        assertFalse(saved.getValue().getIsPublic());
+    }
 }

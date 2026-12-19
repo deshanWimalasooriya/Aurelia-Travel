@@ -12,6 +12,8 @@ import {
 import SurpriseTripMap from '../components/smart-plan/SurpriseTripMap';
 import TripPlannerPanel from '../components/smart-plan/TripPlannerPanel';
 import SkeletonCard from '../components/ui/SkeletonCard';
+import ShareTripModal from '../components/ui/ShareTripModal';
+import useTripSharing from '../hooks/useTripSharing';
 import {
   generateExtensionDays,
   getAlternativeStops,
@@ -653,15 +655,19 @@ export default function TripDashboard() {
       if (res?.data?.tripId) {
         setTrip(prev => ({
           ...prev,
-          id: res.data.tripId,
-          shareUuid: res.data.shareUuid
+          id: res.data.tripId
         }));
         showToast('Trip synced to your Aurelia cloud account!');
+        return res.data.tripId;
       }
     } catch {
       showToast('Saved locally (login to sync across devices)');
     }
+    return null;
   };
+
+  // Always saves first, so the link shows what is on screen.
+  const sharing = useTripSharing(handleSaveCloudTrip, showToast);
 
   // ==========================================================================
   // EMPTY STATE
@@ -860,6 +866,13 @@ export default function TripDashboard() {
             className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:border-blue-400 transition cursor-pointer"
           >
             Save Trip
+          </button>
+          <button
+            type="button"
+            onClick={sharing.open}
+            className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold hover:border-blue-400 transition cursor-pointer"
+          >
+            Share
           </button>
           <button
             type="button"
@@ -1570,6 +1583,15 @@ export default function TripDashboard() {
         )}
       </AnimatePresence>
 
+      <ShareTripModal
+        isOpen={sharing.isOpen}
+        onClose={sharing.close}
+        shareUuid={sharing.shareUuid}
+        tripTitle={trip.tripTitle}
+        destinationCity={trip.destination}
+        onCopiedToast={showToast}
+        onStopSharing={sharing.stop}
+      />
     </div>
   );
 }

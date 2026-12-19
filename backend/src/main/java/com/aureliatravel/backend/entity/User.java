@@ -2,6 +2,7 @@ package com.aureliatravel.backend.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "users")
@@ -31,6 +32,27 @@ public class User {
 
     @Column(name = "avatar_url", columnDefinition = "TEXT")
     private String avatarUrl;
+
+    @Column(name = "date_of_birth")
+    private LocalDate dateOfBirth;
+
+    @Column(name = "address_line_1")
+    private String addressLine1;
+
+    @Column(length = 100)
+    private String city;
+
+    @Column(nullable = false, length = 8)
+    private String currency = "USD";
+
+    @Column(nullable = false, length = 8)
+    private String language = "EN";
+
+    @Column(name = "email_promos", nullable = false)
+    private Boolean emailPromos = true;
+
+    @Column(name = "email_bookings", nullable = false)
+    private Boolean emailBookings = true;
 
     @Column(nullable = false, length = 32)
     private String role = "USER";
@@ -102,6 +124,20 @@ public class User {
     public void setCountry(String country) { this.country = country; }
     public String getAvatarUrl() { return avatarUrl; }
     public void setAvatarUrl(String avatarUrl) { this.avatarUrl = avatarUrl; }
+    public LocalDate getDateOfBirth() { return dateOfBirth; }
+    public void setDateOfBirth(LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
+    public String getAddressLine1() { return addressLine1; }
+    public void setAddressLine1(String addressLine1) { this.addressLine1 = addressLine1; }
+    public String getCity() { return city; }
+    public void setCity(String city) { this.city = city; }
+    public String getCurrency() { return currency; }
+    public void setCurrency(String currency) { this.currency = currency; }
+    public String getLanguage() { return language; }
+    public void setLanguage(String language) { this.language = language; }
+    public Boolean getEmailPromos() { return emailPromos; }
+    public void setEmailPromos(Boolean emailPromos) { this.emailPromos = emailPromos; }
+    public Boolean getEmailBookings() { return emailBookings; }
+    public void setEmailBookings(Boolean emailBookings) { this.emailBookings = emailBookings; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
     public String getGoogleId() { return googleId; }

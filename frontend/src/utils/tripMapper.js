@@ -122,6 +122,7 @@ export function serializeUiTripForBackend(trip) {
     startLocation: trip.startLocation || 'Colombo',
     endLocation: trip.endLocation || trip.startLocation || 'Colombo',
     daysCount: Number(trip.daysCount || trip.days?.length || 2),
+    duration_days: Number(trip.days?.length || trip.daysCount || 2),
     budget: Number(trip.budget || 350),
     totalEstimatedCost: Number(trip.totalEstimatedCost || 0),
     totalRouteDistanceKm: Number(trip.totalRouteDistanceKm || 0),
@@ -160,5 +161,73 @@ export function serializeUiTripForBackend(trip) {
         amenities: s.amenities,
       }))
     }))
+  };
+}
+
+/** Server trip -> the shape used by the shared trip page and the itinerary editor. */
+export function serverTripToPlan(serverData) {
+  const trip = normalizeServerTripToUi(serverData);
+  const toItem = (stop) => ({
+    ...stop,
+    latitude: stop.lat,
+    longitude: stop.lng,
+    costUSD: stop.cost,
+    notes: stop.description,
+    image_url: stop.image
+  });
+  const hotel = trip.days.flatMap((d) => d.stops).find((s) => s.type === 'hotel');
+  const hours = Math.floor(trip.totalDriveMinutes / 60);
+
+  return {
+    id: trip.id,
+    tripTitle: trip.tripTitle,
+    destinationCity: trip.destination,
+    startLocation: trip.startLocation,
+    endLocation: trip.endLocation,
+    durationDays: trip.daysCount,
+    budgetUSD: trip.budget,
+    vibe: trip.vibes.join(', '),
+    transportMode: trip.hasVehicle ? 'Own Vehicle' : 'Public / Tuk-Tuk',
+    hasVehicle: trip.hasVehicle,
+    partners: trip.partners,
+    recommendedHotel: hotel ? { ...toItem(hotel), pricePerNightUSD: hotel.cost } : null,
+    summary: {
+      totalEstimatedCost: trip.totalEstimatedCost,
+      totalDistance: `${trip.totalRouteDistanceKm} km`,
+      totalTime: `${hours}h ${Math.round(trip.totalDriveMinutes % 60)}m`
+    },
+    days: trip.days.map((d) => ({
+      dayNumber: d.dayNumber,
+      theme: d.theme,
+      items: d.stops.filter((s) => s !== hotel).map(toItem)
+    }))
+  };
+}
+
+/** Itinerary editor shape -> the body of POST /trips/save. */
+export function planToServerTrip(plan) {
+  const days = (plan.days || []).map((d, idx) => ({
+    day: d.dayNumber ?? idx + 1,
+    title: d.theme || d.title,
+    items: [...(d.items || [])]
+  }));
+  if (plan.recommendedHotel && days.length > 0) {
+    const hotel = plan.recommendedHotel;
+    days[0].items.push({ ...hotel, type: 'hotel', costUSD: hotel.costUSD ?? hotel.pricePerNightUSD ?? 0 });
+  }
+  return {
+    id: plan.id || undefined,
+    title: plan.tripTitle || `${plan.destinationCity} Smart Escapade`,
+    destination: plan.destinationCity,
+    startLocation: plan.startLocation || 'Colombo',
+    endLocation: plan.endLocation || plan.startLocation || 'Colombo',
+    duration_days: days.length || Number(plan.durationDays) || 2,
+    budget: Number(plan.budgetUSD) || 250,
+    totalEstimatedCost: Number(plan.summary?.totalEstimatedCost) || 0,
+    transport_mode: plan.transportMode,
+    hasVehicle: plan.hasVehicle ?? !/public|tuk/i.test(plan.transportMode || ''),
+    partners: plan.partners || 'Couple',
+    vibes: plan.vibe ? String(plan.vibe).split(/,\s*/) : ['Chill'],
+    days
   };
 }
