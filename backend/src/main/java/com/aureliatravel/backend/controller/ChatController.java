@@ -36,7 +36,7 @@ public class ChatController {
 
     @GetMapping
     public Map<String, Object> myHistory(@AuthenticationPrincipal AuthUserPrincipal principal) {
-        List<ChatMessage> list = principal != null ? governanceService.getChatHistory(principal.getId()) : List.of();
+        List<ChatMessage> list = principal != null ? governanceService.openChatThread(principal.getId(), false) : List.of();
         return Map.of("success", true, "data", list);
     }
 
@@ -67,9 +67,13 @@ public class ChatController {
     public Map<String, Object> activeConversations() {
         List<ChatMessage> all = chatRepository.findAll();
         Map<Long, ChatMessage> latestByUser = new LinkedHashMap<>();
+        Map<Long, Integer> unreadByUser = new HashMap<>();
         all.sort(Comparator.comparing(ChatMessage::getCreatedAt).reversed());
         for (ChatMessage msg : all) {
             latestByUser.putIfAbsent(msg.getUserId(), msg);
+            if (Boolean.FALSE.equals(msg.getIsRead()) && "user".equalsIgnoreCase(msg.getSender())) {
+                unreadByUser.merge(msg.getUserId(), 1, Integer::sum);
+            }
         }
         List<Map<String, Object>> threads = new ArrayList<>();
         for (Map.Entry<Long, ChatMessage> entry : latestByUser.entrySet()) {
@@ -79,7 +83,12 @@ public class ChatController {
             row.put("user_id", entry.getKey());
             row.put("username", u != null ? (u.getFirstName() + " " + u.getLastName()).trim() : "Traveler #" + entry.getKey());
             row.put("email", u != null ? u.getEmail() : "");
+            row.put("role", u != null ? u.getRole() : null);
+            row.put("profile_image", u != null ? u.getAvatarUrl() : null);
+            row.put("unread_count", unreadByUser.getOrDefault(entry.getKey(), 0));
             row.put("last_message", last.getMessage());
+            row.put("message", last.getMessage());
+            row.put("created_at", last.getCreatedAt());
             row.put("updated_at", last.getCreatedAt());
             threads.add(row);
         }
@@ -95,7 +104,8 @@ public class ChatController {
         if (principal == null || (!principal.isAdmin() && !userId.equals(principal.getId()))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only read your own conversation");
         }
-        return Map.of("success", true, "data", governanceService.getChatHistory(userId));
+        boolean asAdmin = principal.isAdmin() && !userId.equals(principal.getId());
+        return Map.of("success", true, "data", governanceService.openChatThread(userId, asAdmin));
     }
 
     @PostMapping

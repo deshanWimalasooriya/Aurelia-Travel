@@ -11,7 +11,7 @@ import {
   ShieldCheck, Globe, Ban, CreditCard // New icons for added sections
 } from 'lucide-react';
 import './styles/dashboard-hotels.css';
-import { uploadImageDirectly } from '../../services/cloudinaryUpload';
+import { uploadImages } from '../../services/uploadImages';
 
 // --- LEAFLET IMPORTS & SETUP ---
 import 'leaflet/dist/leaflet.css';
@@ -173,7 +173,10 @@ const DashboardHotels = () => {
         if (hotel.images_meta && hotel.images_meta.length > 0) {
             processedImages = hotel.images_meta.map(img => ({ url: img.url, isPrimary: img.isPrimary, file: null }));
         } else if (hotel.images && hotel.images.length > 0) {
-            processedImages = hotel.images.map(url => ({ url, isPrimary: url === hotel.main_image, file: null }));
+            processedImages = hotel.images.map(img => {
+                const url = typeof img === 'string' ? img : (img.url || img.image_url);
+                return { url, isPrimary: url === hotel.main_image, file: null };
+            });
         } else if (hotel.main_image) {
             processedImages = [{ url: hotel.main_image, isPrimary: true, file: null }];
         }
@@ -182,7 +185,7 @@ const DashboardHotels = () => {
 
         setFormData({
             name: hotel.name || '', description: hotel.description || '', address: hotel.address_line_1 || '',
-            city: hotel.city || '', province: hotel.state || '', postalCode: hotel.postal_code || '',
+            city: hotel.city || '', province: hotel.province || hotel.state || '', postalCode: hotel.postal_code || '',
             country: hotel.country || '', 
             latitude: hotel.latitude ? String(hotel.latitude) : '', 
             longitude: hotel.longitude ? String(hotel.longitude) : '',
@@ -301,12 +304,8 @@ const DashboardHotels = () => {
       let uploadedImagesArray = [];
 
       if (localImages.length > 0) {
-        const uploadData = new FormData();
-        localImages.forEach(img => { uploadData.append('images', img.file); });
-        const uploadRes = await api.post('/upload/bulk', uploadData, { headers: { 'Content-Type': 'multipart/form-data' } });
-        uploadedImagesArray = uploadRes.data.images.map((backendImg, index) => ({
-            url: backendImg.url, isPrimary: localImages[index].isPrimary 
-        }));
+        const urls = await uploadImages(localImages.map(img => img.file), 'hotels');
+        uploadedImagesArray = urls.map((url, index) => ({ url, isPrimary: localImages[index].isPrimary }));
       }
 
       const finalImages = [

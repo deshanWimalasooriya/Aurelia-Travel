@@ -18,6 +18,15 @@ const SuperLiveChat = () => {
         selectedUserRef.current = selectedUser;
     }, [selectedUser]);
 
+    const fetchActiveChats = async () => {
+        try {
+            const res = await api.get('/chat/active');
+            setChats(Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : []);
+        } catch {
+            setChats([]);
+        }
+    };
+
     useEffect(() => {
         fetchActiveChats();
     }, []);
@@ -26,7 +35,7 @@ const SuperLiveChat = () => {
     const refreshOpenConversation = async () => {
         const current = selectedUserRef.current;
         if (!current) return;
-        const res = await api.get(`/chat?userId=${current.user_id}`);
+        const res = await api.get(`/chat/${current.user_id}`);
         // Ignore a late response for a conversation the admin has already left.
         if (res.data?.success && selectedUserRef.current?.user_id === current.user_id) {
             setMessages(prev => keepIfUnchanged(prev, res.data.data));
@@ -40,19 +49,10 @@ const SuperLiveChat = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }, [messages]);
 
-    const fetchActiveChats = async () => {
-        try {
-            const res = await api.get('/chat/active');
-            setChats(Array.isArray(res.data?.data) ? res.data.data : Array.isArray(res.data) ? res.data : []);
-        } catch {
-            setChats([]);
-        }
-    };
-
     const handleSelectChat = async (user) => {
         setSelectedUser(user);
         try {
-            const res = await api.get(`/chat?userId=${user.user_id}`);
+            const res = await api.get(`/chat/${user.user_id}`);
             if (res.data.success) {
                 setMessages(res.data.data);
                 fetchActiveChats(); // ✅ Instantly clears the red badge from the sidebar list
@@ -69,7 +69,7 @@ const SuperLiveChat = () => {
         setReplyText("");
 
         try {
-            await api.post('/chat', { message: optimisticMsg.message, receiverId: selectedUser.user_id });
+            await api.post('/chat', { message: optimisticMsg.message, user_id: selectedUser.user_id });
             fetchActiveChats(); 
         } catch (err) { console.error("Send failed", err); }
     };

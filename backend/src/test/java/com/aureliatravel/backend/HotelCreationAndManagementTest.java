@@ -333,6 +333,59 @@ class HotelCreationAndManagementTest {
         verify(hotelImageRepository, never()).save(any(HotelImage.class));
     }
 
+    private Hotel storedHotel(String... imageUrls) {
+        Hotel hotel = new Hotel();
+        hotel.setId(101L);
+        hotel.setManagerId(10L);
+        hotel.setName("Hill House");
+        hotel.setCity("Kandy");
+        lenient().when(hotelRepository.findById(101L)).thenReturn(Optional.of(hotel));
+        lenient().when(hotelRepository.save(any(Hotel.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(101L))
+                .thenReturn(java.util.Arrays.stream(imageUrls).map(url -> {
+                    HotelImage img = new HotelImage();
+                    img.setHotelId(101L);
+                    img.setImageUrl(url);
+                    return img;
+                }).toList());
+        return hotel;
+    }
+
+    @Test
+    void updateHotelReplacesPhotosCoverFirstAndKeepsOldOnes() {
+        String old = "https://old-host.example/a.jpg";
+        String cover = "https://images.unsplash.com/new.jpg";
+        Hotel hotel = storedHotel(old);
+        hotelService.updateHotel(101L, Map.of(
+                "address_line_1", "1 Lake Road", "state", "Central",
+                "images", List.of(Map.of("url", old, "isPrimary", false), Map.of("url", cover, "isPrimary", true))
+        ), managerA);
+
+        ArgumentCaptor<HotelImage> saved = ArgumentCaptor.forClass(HotelImage.class);
+        verify(hotelImageRepository).deleteByHotelId(101L);
+        verify(hotelImageRepository, times(2)).save(saved.capture());
+        assertEquals(List.of(cover, old), saved.getAllValues().stream().map(HotelImage::getImageUrl).toList());
+        assertTrue(saved.getAllValues().get(0).getIsPrimary());
+        assertEquals("1 Lake Road", hotel.getAddress());
+        assertEquals("Central", hotel.getProvince());
+    }
+
+    @Test
+    void updateHotelRejectsNewPhotosFromUnknownHostsAndKeepsTheOldList() {
+        storedHotel("https://images.unsplash.com/a.jpg");
+        assertThrows(ResponseStatusException.class, () -> hotelService.updateHotel(101L,
+                Map.of("images", List.of(Map.of("url", "https://tracker.example/x.gif"))), managerA));
+        verify(hotelImageRepository, never()).deleteByHotelId(any());
+    }
+
+    @Test
+    void publishToggleLeavesPhotosAlone() {
+        storedHotel("https://images.unsplash.com/a.jpg");
+        hotelService.updateHotel(101L, Map.of("is_active", false), managerA);
+        verify(hotelImageRepository, never()).deleteByHotelId(any());
+        verify(hotelImageRepository, never()).save(any());
+    }
+
     @Test
     void auditBugExposure_HIGH01_uploadMustRejectSvgScriptFiles() {
         SupabaseStorageService storageService =

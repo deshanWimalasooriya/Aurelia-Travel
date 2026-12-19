@@ -166,6 +166,40 @@ class HotelRoomAndMessagingSecurityTest {
     }
 
     @Test
+    void openingAThreadMarksOnlyTheOtherSidesMessagesRead() {
+        ChatController c = chat();
+        c.history(99L, admin);
+        verify(chatRepository).markUserMessagesRead(99L);
+        c.myHistory(traveller);
+        verify(chatRepository).markRepliesRead(7L);
+        assertThrows(ResponseStatusException.class, () -> c.history(99L, traveller));
+        verifyNoMoreInteractionsOnReadState();
+    }
+
+    private void verifyNoMoreInteractionsOnReadState() {
+        verify(chatRepository, times(1)).markUserMessagesRead(anyLong());
+        verify(chatRepository, times(1)).markRepliesRead(anyLong());
+    }
+
+    @Test
+    void activeConversationsCountUnreadUserMessages() {
+        ChatController c = chat();
+        ChatMessage fromUser = new ChatMessage();
+        fromUser.setUserId(7L);
+        fromUser.setMessage("hello");
+        ChatMessage fromAdmin = new ChatMessage();
+        fromAdmin.setUserId(7L);
+        fromAdmin.setSender("admin");
+        fromAdmin.setMessage("hi");
+        when(chatRepository.findAll()).thenReturn(new java.util.ArrayList<>(List.of(fromUser, fromAdmin)));
+
+        Map<?, ?> row = (Map<?, ?>) ((List<?>) c.activeConversations().get("data")).get(0);
+        assertEquals(1, row.get("unread_count"));
+        assertNotNull(row.get("created_at"));
+        assertNotNull(row.get("message"));
+    }
+
+    @Test
     void emptyOrHugeMessagesAreRejected() {
         ChatController c = chat();
         assertThrows(ResponseStatusException.class, () -> c.send(Map.of("message", "  "), traveller));
