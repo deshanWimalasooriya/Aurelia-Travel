@@ -36,20 +36,22 @@ export const WishlistProvider = ({ children }) => {
         }
 
         try {
-            await api.post('/wishlist/toggle', { hotelId: hotel.id });
-            // Re-fetch to ensure sync (optional)
-            // fetchWishlist(); 
+            await api.post('/wishlist/toggle', { hotel_id: hotel.id });
         } catch (err) {
             console.error("Wishlist error", err);
-            // Revert on error
             fetchWishlist();
+            alert(err.response?.data?.message || "We couldn't update your wishlist. Please try again.");
         }
     };
 
     const clearWishlist = async () => {
         setWishlist([]);
         try { await api.delete('/wishlist'); } 
-        catch (err) { fetchWishlist(); }
+        catch (err) {
+            console.error("Wishlist error", err);
+            fetchWishlist();
+            alert("We couldn't clear your wishlist. Please try again.");
+        }
     };
 
     const isInWishlist = (hotelId) => {

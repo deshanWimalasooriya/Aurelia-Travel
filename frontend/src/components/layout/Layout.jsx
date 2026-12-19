@@ -12,8 +12,7 @@ const Layout = ({ children }) => {
     '/trip-dashboard',
     '/travel-itinerary',
     '/travel-plan',
-    '/trip/share',
-    '/adminDashboard'
+    '/trip/share'
   ];
   
   const isFullScreen = fullScreenRoutes.some(route => location.pathname.startsWith(route));

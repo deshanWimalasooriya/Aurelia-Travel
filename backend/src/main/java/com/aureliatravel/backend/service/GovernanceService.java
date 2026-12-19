@@ -236,21 +236,16 @@ public class GovernanceService {
     }
 
     // --- Wishlists ---
-    public List<Map<String, Object>> getMyWishlist(AuthUserPrincipal principal) {
+    /** Hotels the caller saved, newest first. */
+    public List<Long> getWishlistHotelIds(AuthUserPrincipal principal) {
         return wishlistRepository.findByUserIdOrderByCreatedAtDesc(principal.getId()).stream()
-                .map(w -> {
-                    Hotel h = hotelRepository.findById(w.getHotelId()).orElse(null);
-                    Map<String, Object> map = new LinkedHashMap<>();
-                    map.put("id", w.getId());
-                    map.put("hotel_id", w.getHotelId());
-                    if (h != null) {
-                        map.put("name", h.getName());
-                        map.put("city", h.getCity());
-                        map.put("rating", h.getRating());
-                    }
-                    return map;
-                })
+                .map(Wishlist::getHotelId)
                 .toList();
+    }
+
+    @Transactional
+    public void clearWishlist(AuthUserPrincipal principal) {
+        wishlistRepository.deleteByUserId(principal.getId());
     }
 
     @Transactional
@@ -259,6 +254,9 @@ public class GovernanceService {
         if (existing.isPresent()) {
             wishlistRepository.delete(existing.get());
             return Map.of("success", true, "saved", false);
+        }
+        if (hotelRepository.findById(hotelId).filter(HotelService::isPubliclyVisible).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found");
         }
         Wishlist w = new Wishlist();
         w.setUserId(principal.getId());
@@ -352,38 +350,23 @@ public class GovernanceService {
     @Transactional
     public PlatformSetting updatePlatformSettings(Map<String, Object> req) {
         PlatformSetting ps = getPlatformSettings();
-        if (req.get("commission_rate") != null) ps.setCommissionRate(new BigDecimal(String.valueOf(req.get("commission_rate"))));
-        if (req.get("support_email") != null) ps.setSupportEmail(String.valueOf(req.get("support_email")));
-        if (req.get("maintenance_mode") != null) ps.setMaintenanceMode(Boolean.parseBoolean(String.valueOf(req.get("maintenance_mode"))));
-        if (req.get("office_address") != null) ps.setOfficeAddress(String.valueOf(req.get("office_address")));
-        if (req.get("contact_phone") != null) ps.setContactPhone(String.valueOf(req.get("contact_phone")));
+        if (req.get("commission_rate") != null) {
+            ps.setCommissionRate(RequestFields.parseAmount(req.get("commission_rate"), "Commission", new BigDecimal("100")));
+        }
+        if (req.get("support_email") != null) {
+            String email = RequestFields.email(req, "support_email");
+            if (email == null) throw RequestFields.badRequest("A support email address is required");
+            ps.setSupportEmail(email);
+        }
+        if (req.get("maintenance_mode") != null) ps.setMaintenanceMode(RequestFields.parseBoolean(req.get("maintenance_mode")));
+        if (req.get("office_address") != null) ps.setOfficeAddress(RequestFields.text(req, "office_address", 500, null));
+        if (req.get("contact_phone") != null) ps.setContactPhone(RequestFields.phone(req, "contact_phone"));
+        // Shown as links in every page's footer, so they get the same checks as a hotel's website.
+        if (req.get("facebook_url") != null) ps.setFacebookUrl(RequestFields.website(req, "facebook_url"));
+        if (req.get("twitter_url") != null) ps.setTwitterUrl(RequestFields.website(req, "twitter_url"));
+        if (req.get("instagram_url") != null) ps.setInstagramUrl(RequestFields.website(req, "instagram_url"));
         ps.setUpdatedAt(Instant.now());
         return platformSettingRepository.save(ps);
-    }
-
-    public Map<String, Object> getAdminDashboardStats() {
-        long totalUsers = userRepository.findAllByDeletedAtIsNullOrderByCreatedAtDesc().size();
-        long totalHotels = hotelRepository.count();
-        List<Booking> bookings = bookingRepository.findAll();
-        BigDecimal totalRevenue = bookings.stream()
-                .map(Booking::getTotalPrice)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal totalCommission = bookings.stream()
-                .map(Booking::getCommission)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        return Map.of(
-                "success", true,
-                "data", Map.of(
-                        "totalUsers", totalUsers,
-                        "totalHotels", totalHotels,
-                        "totalBookings", bookings.size(),
-                        "totalRevenue", totalRevenue,
-                        "totalCommission", totalCommission
-                )
-        );
     }
 
     public List<CommissionPayment> getCommissions(AuthUserPrincipal principal) {
