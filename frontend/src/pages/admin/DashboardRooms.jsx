@@ -9,7 +9,7 @@ import {
   Power, UploadCloud, CheckCircle2, Bath
 } from 'lucide-react';
 import './styles/dashboard-rooms.css';
-import { uploadImages } from '../../services/uploadImages';
+import { uploadImages, errorMessage } from '../../services/uploadImages';
 import { sanitizeHtml } from '../../utils/sanitizeHtml';
 
 // --- Rich Text Editor ---
@@ -98,8 +98,8 @@ const DashboardRooms = () => {
   const fetchRooms = useCallback(async () => {
     setLoading(true);
     try {
-        let url = selectedHotelFilter === 'all' ? '/rooms/mine' : `/rooms/hotel/${selectedHotelFilter}`;
-        const res = await api.get(url);
+        // /rooms/hotel/{id} is the guest view and leaves hidden rooms out, so use the manager list.
+        const res = await api.get('/rooms/mine', selectedHotelFilter === 'all' ? undefined : { params: { hotelId: selectedHotelFilter } });
         const data = Array.isArray(res.data) ? res.data : (res.data.data || []);
         setRooms(data);
         setFilteredRooms(data);
@@ -128,7 +128,10 @@ const DashboardRooms = () => {
           if (room.images_meta && room.images_meta.length > 0) {
               processedImages = room.images_meta.map(img => ({ url: img.url, isPrimary: img.isPrimary, file: null }));
           } else if (room.images && room.images.length > 0) {
-              processedImages = room.images.map(url => ({ url, isPrimary: url === room.main_image, file: null }));
+              processedImages = room.images.map(img => {
+                  const url = typeof img === 'string' ? img : (img.url || img.image_url);
+                  return { url, isPrimary: url === room.main_image, file: null };
+              });
           } else if (room.main_image) {
               processedImages = [{ url: room.main_image, isPrimary: true, file: null }];
           }
@@ -141,7 +144,7 @@ const DashboardRooms = () => {
               viewType: room.view_type || 'City View', maxAdults: room.max_adults || 2, maxChildren: room.max_children || 0,
               sizeSqm: room.size_sqm || '', bedType: room.bed_type || '', totalQuantity: room.total_quantity || 1, 
               hasBreakfast: !!room.has_breakfast, isRefundable: !!room.is_refundable, smokingAllowed: !!room.smoking_allowed,
-              roomAmenities: room.room_amenities || [], customFeatures: room.custom_features || '',
+              roomAmenities: room.room_amenities || [], customFeatures: Array.isArray(room.custom_features) ? room.custom_features.join(', ') : (room.custom_features || ''),
               bathroomType: room.bathroom_type || 'Private En-suite', bathroomAmenities: room.bathroom_amenities || [],
               images: processedImages
           });
@@ -272,7 +275,7 @@ const DashboardRooms = () => {
         await fetchRooms(); 
         setView('list');
     } catch (err) { 
-        alert("Error: " + (err.response?.data?.message || err.message)); 
+        alert(errorMessage(err, 'Failed to save the room.')); 
     } finally { 
         setLoading(false); 
     }
@@ -284,7 +287,7 @@ const DashboardRooms = () => {
           await api.delete(`/rooms/${id}`); 
           const updated = rooms.filter(r => r.id !== id);
           setRooms(updated); setFilteredRooms(updated);
-      } catch (err) { alert("Failed to delete."); }
+      } catch (err) { alert(errorMessage(err, 'Failed to delete the room.')); }
   };
 
   const handleToggleStatus = async (room) => {
@@ -301,7 +304,7 @@ const DashboardRooms = () => {
           setFilteredRooms(prev => updateList(prev));
           await api.put(`/rooms/${room.id}`, { is_active: newStatus });
       } catch (err) {
-          alert("Failed to update status.");
+          alert(errorMessage(err, 'Failed to update status.'));
           await fetchRooms(); 
       }
   };
@@ -390,8 +393,8 @@ const DashboardRooms = () => {
                                         title={room.is_active ? "Hide Room" : "Activate Room"}
                                         style={{ color: room.is_active ? '#22c55e' : '#cbd5e1', borderColor: room.is_active ? '#22c55e' : '#e2e8f0' }}
                                     ><Power size={16}/></button>
-                                    <button className="icon-btn" onClick={() => handleSwitchToForm(room)}><Edit2 size={16}/></button>
-                                    <button className="icon-btn delete" onClick={() => handleDelete(room.id)}><Trash2 size={16}/></button>
+                                    <button className="icon-btn" title="Edit Room" onClick={() => handleSwitchToForm(room)}><Edit2 size={16}/></button>
+                                    <button className="icon-btn delete" title="Delete Room" onClick={() => handleDelete(room.id)}><Trash2 size={16}/></button>
                                 </div>
                             </td>
                         </tr>
@@ -453,13 +456,13 @@ const DashboardRooms = () => {
                     <div className="form-section">
                         <h4 className="section-heading"><Users size={18}/> Specs, Occupancy & Pricing</h4>
                         <div className="form-grid-3">
-                            <div className="form-group"><label>Adults</label><input type="number" className="form-input" value={formData.maxAdults} onChange={e=>setFormData({...formData, maxAdults:e.target.value})}/></div>
-                            <div className="form-group"><label>Children</label><input type="number" className="form-input" value={formData.maxChildren} onChange={e=>setFormData({...formData, maxChildren:e.target.value})}/></div>
-                            <div className="form-group"><label>Size (m²)</label><input type="number" className="form-input" value={formData.sizeSqm} onChange={e=>setFormData({...formData, sizeSqm:e.target.value})}/></div>
+                            <div className="form-group"><label>Adults</label><input type="number" min="1" className="form-input" value={formData.maxAdults} onChange={e=>setFormData({...formData, maxAdults:e.target.value})}/></div>
+                            <div className="form-group"><label>Children</label><input type="number" min="0" className="form-input" value={formData.maxChildren} onChange={e=>setFormData({...formData, maxChildren:e.target.value})}/></div>
+                            <div className="form-group"><label>Size (m²)</label><input type="number" min="1" className="form-input" value={formData.sizeSqm} onChange={e=>setFormData({...formData, sizeSqm:e.target.value})}/></div>
                             
                             <div className="form-group"><label>Bed Type</label><input type="text" className="form-input" placeholder="e.g. 1 King, 2 Twins" value={formData.bedType} onChange={e=>setFormData({...formData, bedType:e.target.value})}/></div>
-                            <div className="form-group"><label>Total Stock <span className="req">*</span></label><input type="number" className="form-input" required value={formData.totalQuantity} onChange={e=>setFormData({...formData, totalQuantity:e.target.value})}/></div>
-                            <div className="form-group"><label>Price ($) <span className="req">*</span></label><input type="number" className="form-input" required value={formData.price} onChange={e=>setFormData({...formData, price:e.target.value})}/></div>
+                            <div className="form-group"><label>Total Stock <span className="req">*</span></label><input type="number" min="1" className="form-input" required value={formData.totalQuantity} onChange={e=>setFormData({...formData, totalQuantity:e.target.value})}/></div>
+                            <div className="form-group"><label>Price ($) <span className="req">*</span></label><input type="number" min="0.01" step="0.01" className="form-input" required value={formData.price} onChange={e=>setFormData({...formData, price:e.target.value})}/></div>
                         </div>
 
                         <div className="amenity-checkboxes" style={{marginTop: '16px'}}>
