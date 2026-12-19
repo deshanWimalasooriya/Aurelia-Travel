@@ -135,7 +135,7 @@ public class PlatformController {
     @GetMapping("/reviews")
     @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> reviews() {
-        return Map.of("success", true, "data", reviewRepository.findTop12ByOrderByCreatedAtDesc());
+        return Map.of("success", true, "data", governanceService.getReviewsForModeration());
     }
 
     @DeleteMapping("/reviews/{id}")

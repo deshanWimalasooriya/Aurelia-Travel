@@ -61,30 +61,111 @@ public class GovernanceService {
     }
 
     // --- Reviews ---
-    public List<Review> getHotelReviews(Long hotelId) {
-        return reviewRepository.findByHotelIdOrderByCreatedAtDesc(hotelId);
-    }
-
-    public List<Review> getPublicReviews() {
-        return reviewRepository.findTop12ByOrderByCreatedAtDesc();
-    }
-
     public static final int MAX_REVIEW_LENGTH = 2000;
+    public static final int MAX_REVIEW_TITLE_LENGTH = 150;
+
+    public List<Map<String, Object>> getHotelReviews(Long hotelId) {
+        return toReviewMaps(reviewRepository.findByHotelIdOrderByCreatedAtDesc(hotelId), false);
+    }
+
+    public List<Map<String, Object>> getPublicReviews() {
+        return toReviewMaps(reviewRepository.findTop12ByOrderByCreatedAtDesc(), false);
+    }
+
+    /** The latest reviews for moderation, with full guest names (admins only). */
+    public List<Map<String, Object>> getReviewsForModeration() {
+        return toReviewMaps(reviewRepository.findTop12ByOrderByCreatedAtDesc(), true);
+    }
 
     /** The caller's own reviews. */
-    public List<Review> getMyReviews(AuthUserPrincipal principal) {
-        return reviewRepository.findByUserIdOrderByCreatedAtDesc(principal.getId());
+    public List<Map<String, Object>> getMyReviews(AuthUserPrincipal principal) {
+        return toReviewMaps(reviewRepository.findByUserIdOrderByCreatedAtDesc(principal.getId()), true);
     }
 
-    /** Reviews of the caller's hotels (admins: the latest public ones). */
-    public List<Review> getManagerReviews(AuthUserPrincipal principal) {
+    /** Reviews of the caller's hotels (admins: the latest ones). */
+    public List<Map<String, Object>> getManagerReviews(AuthUserPrincipal principal) {
         if (principal.isAdmin()) {
-            return getPublicReviews();
+            return getReviewsForModeration();
         }
         List<Long> hotelIds = hotelRepository.findByManagerIdOrderByCreatedAtDesc(principal.getId()).stream()
                 .map(Hotel::getId)
                 .toList();
-        return hotelIds.isEmpty() ? List.of() : reviewRepository.findByHotelIdInOrderByCreatedAtDesc(hotelIds);
+        return hotelIds.isEmpty() ? List.of()
+                : toReviewMaps(reviewRepository.findByHotelIdInOrderByCreatedAtDesc(hotelIds), true);
+    }
+
+    /**
+     * Saves the hotel's public answer to a review. Only the hotel's manager or an admin may
+     * answer; sending it again edits the answer. The guest is told once, about the first one.
+     */
+    @Transactional
+    public Map<String, Object> replyToReview(Long reviewId, Object rawReply, AuthUserPrincipal principal) {
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found"));
+        Hotel hotel = hotelRepository.findById(review.getHotelId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Review not found"));
+        if (!HotelService.canManage(hotel, principal)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You can only reply to reviews of your own hotels");
+        }
+        String reply = rawReply == null ? "" : String.valueOf(rawReply).trim();
+        if (reply.isEmpty() || reply.length() > MAX_REVIEW_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Reply must be 1-" + MAX_REVIEW_LENGTH + " characters");
+        }
+        boolean firstReply = review.getManagerReply() == null;
+        review.setManagerReply(reply);
+        review = reviewRepository.save(review);
+        if (firstReply) {
+            Notification n = new Notification();
+            n.setUserId(review.getUserId());
+            n.setTitle("The hotel replied to your review");
+            n.setMessage(hotel.getName() + " answered your review.");
+            n.setType("review");
+            n.setLink("/my-reviews");
+            notificationRepository.save(n);
+        }
+        return toReviewMaps(List.of(review), true).get(0);
+    }
+
+    /**
+     * What the pages show. The stored row has the guest's user and booking ids, which stay
+     * private; public lists also shorten the surname ("Nimal P.").
+     */
+    private List<Map<String, Object>> toReviewMaps(List<Review> reviews, boolean fullNames) {
+        Map<Long, User> users = new HashMap<>();
+        userRepository.findAllById(reviews.stream().map(Review::getUserId).distinct().toList())
+                .forEach(u -> users.put(u.getId(), u));
+        Map<Long, Hotel> hotels = new HashMap<>();
+        hotelRepository.findAllById(reviews.stream().map(Review::getHotelId).distinct().toList())
+                .forEach(h -> hotels.put(h.getId(), h));
+        return reviews.stream().map(r -> {
+            String guest = guestName(users.get(r.getUserId()), fullNames);
+            Hotel hotel = hotels.get(r.getHotelId());
+            Map<String, Object> map = new LinkedHashMap<>();
+            map.put("id", r.getId());
+            map.put("hotel_id", r.getHotelId());
+            map.put("hotel_name", hotel == null ? null : hotel.getName());
+            map.put("guest_name", guest);
+            map.put("user_name", guest);
+            map.put("rating", r.getRating());
+            map.put("title", r.getTitle());
+            map.put("comment", r.getComment());
+            map.put("hotel_response", r.getManagerReply());
+            map.put("created_at", r.getCreatedAt());
+            return map;
+        }).toList();
+    }
+
+    private static String guestName(User user, boolean full) {
+        if (user == null) return "Guest";
+        String first = user.getFirstName() == null ? "" : user.getFirstName().trim();
+        String last = user.getLastName() == null ? "" : user.getLastName().trim();
+        if (!full && !first.isEmpty() && !last.isEmpty()) {
+            last = last.substring(0, last.offsetByCodePoints(0, 1)) + ".";
+        }
+        // Someone with only a surname on file isn't named in public.
+        String name = !full && first.isEmpty() ? "" : (first + " " + last).trim();
+        return name.isEmpty() ? "Guest" : name;
     }
 
     /**
@@ -111,6 +192,11 @@ public class GovernanceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Review must be at most " + MAX_REVIEW_LENGTH + " characters");
         }
+        String title = req.get("title") == null ? "" : String.valueOf(req.get("title")).trim();
+        if (title.length() > MAX_REVIEW_TITLE_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Review title must be at most " + MAX_REVIEW_TITLE_LENGTH + " characters");
+        }
 
         LocalDate today = LocalDate.now();
         // The UI sends the booking being reviewed; it must still be the caller's own finished stay.
@@ -129,6 +215,7 @@ public class GovernanceService {
         r.setUserId(principal.getId());
         r.setBookingId(stay.getId());
         r.setRating(rating);
+        r.setTitle(title.isEmpty() ? null : title);
         r.setComment(comment);
         return reviewRepository.save(r);
     }

@@ -156,7 +156,7 @@ public class SmartPlanService {
                         item.put("costUSD", price);
                         item.put("pricePerNight", price);
                         item.put("rating", h.getRating());
-                        item.put("description", h.getDescription());
+                        item.put("description", HotelService.plainText(h.getDescription()));
                         item.put("image_url", imgUrl);
                         return item;
                     })
@@ -375,7 +375,7 @@ public class SmartPlanService {
                 hotelItem.put("timeSlot", "06:30 PM Check-in");
                 hotelItem.put("durationMins", 60);
                 hotelItem.put("costUSD", roomCost);
-                hotelItem.put("notes", h.getDescription());
+                hotelItem.put("notes", HotelService.plainText(h.getDescription()));
                 hotelItem.put("image_url", imgUrl);
                 hotelItem.put("distanceFromPrevKm", round2(legKm));
                 hotelItem.put("estimatedDriveMinutes", legMins);

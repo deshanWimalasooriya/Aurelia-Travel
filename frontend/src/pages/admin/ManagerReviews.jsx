@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../../services/api';
+import { errorMessage } from '../../services/uploadImages';
 import { Star, MessageSquare, Reply, Loader2 } from 'lucide-react';
 import './styles/manager-reviews.css';
 
@@ -9,25 +10,37 @@ const ManagerReviews = () => {
     const [replyingTo, setReplyingTo] = useState(null); 
     const [replyText, setReplyText] = useState("");
 
-    useEffect(() => { fetchReviews(); }, []);
+    const [loadError, setLoadError] = useState(false);
+    const [posting, setPosting] = useState(false);
 
     const fetchReviews = async () => {
         try {
             const res = await api.get('/reviews/manager');
             setReviews(Array.isArray(res.data?.data) ? res.data.data : []);
+            setLoadError(false);
         } catch (err) {
             console.error("Failed to load reviews", err);
-            setReviews([]);
+            setLoadError(true);
         }
         finally { setLoading(false); }
     };
 
+    useEffect(() => { fetchReviews(); }, []);
+
+    const openReply = (review) => {
+        setReplyText(review.hotel_response || "");
+        setReplyingTo(review.id);
+    };
+
     const handleSubmitReply = async (reviewId) => {
         if (!replyText.trim()) return;
+        setPosting(true);
         try {
-            await api.put(`/reviews/${reviewId}/reply`, { reply: replyText });
-            setReplyingTo(null); setReplyText(""); fetchReviews(); 
-        } catch (err) { alert("Failed to post reply."); }
+            const res = await api.put(`/reviews/${reviewId}/reply`, { reply: replyText });
+            setReviews(prev => prev.map(r => r.id === reviewId ? res.data.data : r));
+            setReplyingTo(null); setReplyText("");
+        } catch (err) { alert(errorMessage(err, "Could not post your reply. Please try again.")); }
+        finally { setPosting(false); }
     };
 
     if (loading) return <div className="loading-state"><Loader2 className="animate-spin"/> Loading feedback...</div>;
@@ -40,7 +53,11 @@ const ManagerReviews = () => {
             </div>
 
             <div className="mr-grid">
-                {reviews.length === 0 ? (
+                {loadError ? (
+                    <div className="empty-state-cell">
+                        Could not load your reviews. <button className="btn-ghost" onClick={fetchReviews}>Try again</button>
+                    </div>
+                ) : reviews.length === 0 ? (
                     <div className="empty-state-cell">No reviews received yet.</div>
                 ) : (
                     reviews.map((review) => (
@@ -48,7 +65,7 @@ const ManagerReviews = () => {
                             <div className="mr-card-top">
                                 <div className="mr-user-info">
                                     <div className="mr-avatar">
-                                        {review.guest_image ? <img src={review.guest_image} alt=""/> : (review.guest_name || 'G').charAt(0).toUpperCase()}
+                                        {(review.guest_name || 'G').charAt(0).toUpperCase()}
                                     </div>
                                     <div>
                                         <h4 className="mr-name">{review.guest_name || 'Guest'}</h4>
@@ -61,39 +78,41 @@ const ManagerReviews = () => {
                             </div>
 
                             <div className="mr-content">
-                                <h5>{review.title}</h5>
-                                <p>"{review.comment}"</p>
+                                {review.title && <h5>{review.title}</h5>}
+                                {review.comment && <p>"{review.comment}"</p>}
                                 <span className="mr-date">{new Date(review.created_at).toLocaleDateString()}</span>
                             </div>
 
-                            {review.hotel_response && (
+                            {review.hotel_response && replyingTo !== review.id && (
                                 <div className="mr-response">
                                     <div className="mr-response-label"><Reply size={14}/> Response from Property</div>
                                     <p>{review.hotel_response}</p>
                                 </div>
                             )}
 
-                            {!review.hotel_response && (
-                                <div className="mr-action-area">
-                                    {replyingTo === review.id ? (
-                                        <div className="mr-reply-box">
-                                            <textarea 
-                                                placeholder="Write a professional response..."
-                                                value={replyText}
-                                                onChange={(e) => setReplyText(e.target.value)}
-                                            />
-                                            <div className="mr-reply-btns">
-                                                <button className="btn-ghost" onClick={() => setReplyingTo(null)}>Cancel</button>
-                                                <button className="btn-primary-compact" onClick={() => handleSubmitReply(review.id)}>Post Reply</button>
-                                            </div>
+                            <div className="mr-action-area">
+                                {replyingTo === review.id ? (
+                                    <div className="mr-reply-box">
+                                        <textarea
+                                            aria-label="Your reply"
+                                            placeholder="Write a professional response. Everyone can read it on your hotel page."
+                                            maxLength={2000}
+                                            value={replyText}
+                                            onChange={(e) => setReplyText(e.target.value)}
+                                        />
+                                        <div className="mr-reply-btns">
+                                            <button className="btn-ghost" onClick={() => setReplyingTo(null)}>Cancel</button>
+                                            <button className="btn-primary-compact" disabled={posting || !replyText.trim()} onClick={() => handleSubmitReply(review.id)}>
+                                                {review.hotel_response ? 'Save Reply' : 'Post Reply'}
+                                            </button>
                                         </div>
-                                    ) : (
-                                        <button className="btn-ghost" onClick={() => setReplyingTo(review.id)}>
-                                            <MessageSquare size={16}/> Reply to Guest
-                                        </button>
-                                    )}
-                                </div>
-                            )}
+                                    </div>
+                                ) : (
+                                    <button className="btn-ghost" onClick={() => openReply(review)}>
+                                        <MessageSquare size={16}/> {review.hotel_response ? 'Edit Reply' : 'Reply to Guest'}
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     ))
                 )}
