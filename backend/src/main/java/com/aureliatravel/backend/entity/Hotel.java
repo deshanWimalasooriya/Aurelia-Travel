@@ -90,6 +90,32 @@ public class Hotel {
     @Column(name = "accepted_payments", columnDefinition = "jsonb")
     private List<String> acceptedPayments = new ArrayList<>(List.of("Card", "Cash"));
 
+    @Column(name = "postal_code", length = 20)
+    private String postalCode;
+
+    @Column(length = 255)
+    private String email;
+
+    @Column(length = 40)
+    private String phone;
+
+    @Column(length = 300)
+    private String website;
+
+    @Column(name = "check_in_time", nullable = false, length = 5)
+    private String checkInTime = "14:00";
+
+    @Column(name = "check_out_time", nullable = false, length = 5)
+    private String checkOutTime = "11:00";
+
+    @Column(name = "cancellation_policy_hours", nullable = false)
+    private Integer cancellationPolicyHours = 24;
+
+    /** Amenities the manager typed in; the shared ones are in hotel_amenities. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "custom_amenities", nullable = false, columnDefinition = "jsonb")
+    private List<String> customAmenities = new ArrayList<>();
+
     @Column(nullable = false, length = 40)
     private String status = "approved";
 
@@ -155,6 +181,22 @@ public class Hotel {
     public void setLanguages(List<String> languages) { this.languages = languages; }
     public List<String> getAcceptedPayments() { return acceptedPayments; }
     public void setAcceptedPayments(List<String> acceptedPayments) { this.acceptedPayments = acceptedPayments; }
+    public String getPostalCode() { return postalCode; }
+    public void setPostalCode(String postalCode) { this.postalCode = postalCode; }
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+    public String getPhone() { return phone; }
+    public void setPhone(String phone) { this.phone = phone; }
+    public String getWebsite() { return website; }
+    public void setWebsite(String website) { this.website = website; }
+    public String getCheckInTime() { return checkInTime; }
+    public void setCheckInTime(String checkInTime) { this.checkInTime = checkInTime; }
+    public String getCheckOutTime() { return checkOutTime; }
+    public void setCheckOutTime(String checkOutTime) { this.checkOutTime = checkOutTime; }
+    public Integer getCancellationPolicyHours() { return cancellationPolicyHours; }
+    public void setCancellationPolicyHours(Integer cancellationPolicyHours) { this.cancellationPolicyHours = cancellationPolicyHours; }
+    public List<String> getCustomAmenities() { return customAmenities; }
+    public void setCustomAmenities(List<String> customAmenities) { this.customAmenities = customAmenities; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Boolean getIsActive() { return isActive; }

@@ -22,6 +22,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 
+import static com.aureliatravel.backend.service.RequestFields.*;
+
 /**
  * Room management for hotel managers and admins. Every operation checks that the caller manages
  * the room's hotel (NS-04); values are range-checked and descriptions sanitised (NS-05).
@@ -254,15 +256,6 @@ public class RoomService {
         return null;
     }
 
-    private static String text(Map<String, Object> req, String key, int max, String whenBlank) {
-        Object raw = req.get(key);
-        String value = raw == null ? "" : String.valueOf(raw).trim();
-        if (value.length() > max) {
-            throw badRequest(key + " must be at most " + max + " characters");
-        }
-        return value.isEmpty() ? whenBlank : value;
-    }
-
     private static BigDecimal parsePrice(Object raw) {
         BigDecimal price;
         try {
@@ -280,43 +273,8 @@ public class RoomService {
         throw badRequest("Price per night must be more than 0 and at most 1,000,000");
     }
 
-    private static int parseInt(Object raw, String field, int min, int max) {
-        int value;
-        try {
-            value = Integer.parseInt(String.valueOf(raw).trim());
-        } catch (NumberFormatException ex) {
-            throw badRequest(field + " must be a whole number");
-        }
-        if (value < min || value > max) {
-            throw badRequest(field + " must be between " + min + " and " + max);
-        }
-        return value;
-    }
-
-    /** The form sends 1 and 0, other callers true and false. */
-    private static boolean parseBoolean(Object raw) {
-        String value = String.valueOf(raw).trim();
-        return "1".equals(value) || "true".equalsIgnoreCase(value);
-    }
-
     /** Accepts a list, or the comma-separated text the form uses for custom features. */
     private static List<String> parseFeatures(Object raw) {
-        Collection<?> items = raw instanceof Collection<?> list ? list : Arrays.asList(String.valueOf(raw).split(","));
-        LinkedHashSet<String> result = new LinkedHashSet<>();
-        for (Object item : items) {
-            String value = item == null ? "" : String.valueOf(item).trim();
-            if (value.length() > MAX_FEATURE_LENGTH) {
-                throw badRequest("Each feature must be at most " + MAX_FEATURE_LENGTH + " characters");
-            }
-            if (!value.isEmpty()) result.add(value);
-        }
-        if (result.size() > MAX_FEATURES) {
-            throw badRequest("At most " + MAX_FEATURES + " features are allowed");
-        }
-        return new ArrayList<>(result);
-    }
-
-    private static ResponseStatusException badRequest(String message) {
-        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+        return parseList(raw, ",", "features", MAX_FEATURES, MAX_FEATURE_LENGTH);
     }
 }

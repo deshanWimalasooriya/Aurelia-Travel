@@ -16,6 +16,8 @@ import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
+import static com.aureliatravel.backend.service.RequestFields.*;
+
 /**
  * Manages public hotel discovery, faceted filtering, room inventory, and manager onboarding.
  */
@@ -84,7 +86,7 @@ public class HotelService {
      */
     public Map<String, Object> getHotelDetails(Long id, AuthUserPrincipal principal) {
         Hotel hotel = findVisibleHotel(id, principal);
-        Map<String, Object> map = toHotelSummary(hotel);
+        Map<String, Object> map = toHotelDetails(hotel);
         map.put("rooms", activeRooms(id));
         return map;
     }
@@ -129,7 +131,7 @@ public class HotelService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
         hotel.setStatus(status);
         hotel = hotelRepository.save(hotel);
-        return Map.of("success", true, "data", toHotelSummary(hotel));
+        return Map.of("success", true, "data", toHotelDetails(hotel));
     }
 
     Map<String, Object> toRoomMap(Room r) {
@@ -179,7 +181,7 @@ public class HotelService {
 
     public List<Map<String, Object>> getHotelsByManagerId(Long managerId) {
         return hotelRepository.findByManagerIdOrderByCreatedAtDesc(managerId).stream()
-                .map(this::toHotelSummary)
+                .map(this::toHotelDetails)
                 .toList();
     }
 
@@ -188,13 +190,15 @@ public class HotelService {
         Hotel hotel = new Hotel();
         hotel.setManagerId(principal != null ? principal.getId() : null);
         applyHotelFields(hotel, req);
+        List<Long> amenityIds = applyAmenities(hotel, req);
         hotel.setStatus(principal != null && principal.isAdmin() ? "approved" : "pending");
         hotel = hotelRepository.save(hotel);
+        linkAmenities(hotel.getId(), amenityIds);
 
         if (req.get("images") instanceof List<?> imgs) {
             saveImages(hotel.getId(), imageUrlPolicy.readPhotoList(imgs, Set.of(), "Hotel image"));
         }
-        return Map.of("success", true, "data", toHotelSummary(hotel), "id", hotel.getId());
+        return Map.of("success", true, "data", toHotelDetails(hotel), "id", hotel.getId());
     }
 
     @Transactional
@@ -205,7 +209,12 @@ public class HotelService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not owner of hotel");
         }
         applyHotelFields(hotel, req);
+        List<Long> amenityIds = applyAmenities(hotel, req);
         hotel = hotelRepository.save(hotel);
+        if (amenityIds != null) {
+            amenityRepository.unlinkAll(id);
+            linkAmenities(id, amenityIds);
+        }
         // The photo list is replaced only when the request carries one; a publish toggle doesn't.
         if (req.get("images") instanceof List<?> imgs) {
             Set<String> alreadyStored = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(id).stream()
@@ -215,7 +224,52 @@ public class HotelService {
             hotelImageRepository.deleteByHotelId(id);
             saveImages(id, urls);
         }
-        return Map.of("success", true, "data", toHotelSummary(hotel));
+        return Map.of("success", true, "data", toHotelDetails(hotel));
+    }
+
+    /**
+     * Splits the requested amenities into ids from the shared list (returned, to be linked after
+     * the hotel is saved) and names the manager typed in (kept on this hotel only). Returns null
+     * when the request doesn't mention amenities, so a publish toggle leaves them alone.
+     */
+    private List<Long> applyAmenities(Hotel hotel, Map<String, Object> req) {
+        if (!(req.get("amenities") instanceof List<?> items)) return null;
+        Map<Long, Amenity> byId = new HashMap<>();
+        Map<String, Long> idByName = new HashMap<>();
+        for (Amenity a : amenityRepository.findAll()) {
+            byId.put(a.getId(), a);
+            idByName.put(a.getName().toLowerCase(Locale.ROOT), a.getId());
+        }
+        Set<Long> ids = new LinkedHashSet<>();
+        Map<String, String> custom = new LinkedHashMap<>();
+        for (Object item : items) {
+            if (item instanceof Number number) {
+                if (!byId.containsKey(number.longValue())) {
+                    throw badRequest("Unknown amenity");
+                }
+                ids.add(number.longValue());
+                continue;
+            }
+            String name = item == null ? "" : String.valueOf(item).trim();
+            if (name.isEmpty()) continue;
+            if (name.length() > MAX_AMENITY_LENGTH) {
+                throw badRequest("Each amenity must be at most " + MAX_AMENITY_LENGTH + " characters");
+            }
+            String key = name.toLowerCase(Locale.ROOT);
+            if (idByName.containsKey(key)) ids.add(idByName.get(key));
+            else custom.putIfAbsent(key, name);
+        }
+        if (custom.size() > MAX_CUSTOM_AMENITIES) {
+            throw badRequest("At most " + MAX_CUSTOM_AMENITIES + " custom amenities are allowed");
+        }
+        hotel.setCustomAmenities(new ArrayList<>(custom.values()));
+        return new ArrayList<>(ids);
+    }
+
+    private void linkAmenities(Long hotelId, List<Long> amenityIds) {
+        if (amenityIds != null) {
+            amenityIds.forEach(amenityId -> amenityRepository.link(hotelId, amenityId));
+        }
     }
 
     private void saveImages(Long hotelId, List<String> urls) {
@@ -241,6 +295,9 @@ public class HotelService {
     }
 
     static final int MAX_DESCRIPTION_LENGTH = 5000;
+    private static final int MAX_AMENITY_LENGTH = 60;
+    private static final int MAX_CUSTOM_AMENITIES = 20;
+    private static final BigDecimal MAX_DEPOSIT = new BigDecimal("100000");
 
     public Object listAmenities(boolean grouped) {
         List<Amenity> all = amenityRepository.findAll();
@@ -258,7 +315,8 @@ public class HotelService {
     public Map<String, Object> toHotelSummary(Hotel h) {
         List<Room> rooms = roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(h.getId());
         List<HotelImage> images = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(h.getId());
-        List<String> amenities = amenityRepository.findNamesByHotelId(h.getId());
+        List<String> amenities = new ArrayList<>(amenityRepository.findNamesByHotelId(h.getId()));
+        if (h.getCustomAmenities() != null) amenities.addAll(h.getCustomAmenities());
         BigDecimal minPrice = rooms.isEmpty() ? new BigDecimal("85.00") : rooms.get(0).getPricePerNight();
         String primaryImage = images.isEmpty()
                 ? "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80"
@@ -311,6 +369,32 @@ public class HotelService {
         return map;
     }
 
+    /**
+     * The summary plus contact details and policies, for a single hotel's page and for the people
+     * who manage it. Search results leave these out, so contacts can't be collected in bulk.
+     */
+    public Map<String, Object> toHotelDetails(Hotel h) {
+        Map<String, Object> map = toHotelSummary(h);
+        map.put("postal_code", h.getPostalCode());
+        map.put("email", h.getEmail());
+        map.put("phone", h.getPhone());
+        map.put("website", h.getWebsite());
+        map.put("check_in_time", h.getCheckInTime());
+        map.put("check_out_time", h.getCheckOutTime());
+        map.put("cancellation_policy_hours", h.getCancellationPolicyHours());
+        map.put("pets_allowed", h.getPetsAllowed());
+        map.put("smoking_allowed", h.getSmokingAllowed());
+        map.put("parties_allowed", h.getPartiesAllowed());
+        map.put("min_age", h.getMinAge());
+        map.put("damage_deposit", h.getDamageDeposit());
+        map.put("services", h.getServices());
+        map.put("languages", h.getLanguages());
+        map.put("accepted_payments", h.getAcceptedPayments());
+        // Stored as a list of rules; the forms edit them as text, one rule per line.
+        map.put("custom_rules", h.getCustomRules() == null ? "" : String.join("\n", h.getCustomRules()));
+        return map;
+    }
+
     /** Keeps basic formatting (bold, lists, links with safe protocols); drops scripts, styles and event handlers. */
     static String sanitizeRichText(Object raw) {
         if (raw == null) return "";
@@ -332,12 +416,41 @@ public class HotelService {
         if (address != null) h.setAddress(String.valueOf(address));
         if (req.get("description") != null) h.setDescription(String.valueOf(req.get("description")));
         if (req.get("property_type") != null) h.setPropertyType(String.valueOf(req.get("property_type")));
-        if (req.get("star_rating") != null) h.setStarRating(Integer.parseInt(String.valueOf(req.get("star_rating"))));
+        if (req.get("star_rating") != null) h.setStarRating(parseInt(req.get("star_rating"), "star_rating", 1, 5));
         if (req.get("latitude") != null) h.setLatitude(new BigDecimal(String.valueOf(req.get("latitude"))));
         if (req.get("longitude") != null) h.setLongitude(new BigDecimal(String.valueOf(req.get("longitude"))));
         Object activeVal = req.containsKey("is_active") ? req.get("is_active") : req.get("isActive");
         if (activeVal != null) {
             h.setIsActive(Boolean.parseBoolean(String.valueOf(activeVal)));
+        }
+        applyContactAndPolicies(h, req);
+    }
+
+    /** Only fields present in the request change; contact details can be cleared with a blank value. */
+    private static void applyContactAndPolicies(Hotel h, Map<String, Object> req) {
+        if (req.containsKey("postal_code")) h.setPostalCode(text(req, "postal_code", 20, null));
+        if (req.containsKey("email")) h.setEmail(email(req, "email"));
+        if (req.containsKey("phone")) h.setPhone(phone(req, "phone"));
+        if (req.containsKey("website")) h.setWebsite(website(req, "website"));
+        if (req.get("check_in_time") != null) h.setCheckInTime(time(req, "check_in_time", "14:00"));
+        if (req.get("check_out_time") != null) h.setCheckOutTime(time(req, "check_out_time", "11:00"));
+        if (req.get("cancellation_policy_hours") != null) {
+            h.setCancellationPolicyHours(parseInt(req.get("cancellation_policy_hours"), "Cancellation window", 0, 720));
+        }
+        if (req.get("pets_allowed") != null) h.setPetsAllowed(parseBoolean(req.get("pets_allowed")));
+        if (req.get("smoking_allowed") != null) h.setSmokingAllowed(parseBoolean(req.get("smoking_allowed")));
+        if (req.get("parties_allowed") != null) h.setPartiesAllowed(parseBoolean(req.get("parties_allowed")));
+        if (req.get("min_age") != null) h.setMinAge(parseInt(req.get("min_age"), "Minimum age", 18, 99));
+        if (req.get("damage_deposit") != null) {
+            h.setDamageDeposit(parseAmount(req.get("damage_deposit"), "Damage deposit", MAX_DEPOSIT));
+        }
+        if (req.get("services") != null) h.setServices(parseList(req.get("services"), ",", "services", 40, 80));
+        if (req.get("languages") != null) h.setLanguages(parseList(req.get("languages"), ",", "languages", 40, 80));
+        if (req.get("accepted_payments") != null) {
+            h.setAcceptedPayments(parseList(req.get("accepted_payments"), ",", "accepted payments", 40, 80));
+        }
+        if (req.get("custom_rules") != null) {
+            h.setCustomRules(parseList(req.get("custom_rules"), "\\R", "custom rules", 30, 500));
         }
     }
 }
