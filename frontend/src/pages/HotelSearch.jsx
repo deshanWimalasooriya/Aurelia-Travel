@@ -63,9 +63,8 @@ const HotelSearch = () => {
             let displayPrice = parseFloat(hotel.price_per_night_from || hotel.price || 0);
             
             // Normalize Amenities (Extract names for easier filtering)
-            // Backend now sends [{ name: 'WiFi', ... }]
             const amenityList = Array.isArray(hotel.amenities) 
-                ? hotel.amenities.map(a => (a.name || '').trim()) 
+                ? hotel.amenities.map(a => (typeof a === 'string' ? a : a?.name || '').trim()) 
                 : [];
 
             return {

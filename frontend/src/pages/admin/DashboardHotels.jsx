@@ -11,7 +11,7 @@ import {
   ShieldCheck, Globe, Ban, CreditCard // New icons for added sections
 } from 'lucide-react';
 import './styles/dashboard-hotels.css';
-import { uploadImages } from '../../services/uploadImages';
+import { uploadImages, errorMessage } from '../../services/uploadImages';
 
 // --- LEAFLET IMPORTS & SETUP ---
 import 'leaflet/dist/leaflet.css';
@@ -80,6 +80,17 @@ const hasValidCoords = (lat, lng) => {
     return !isNaN(parseFloat(lat)) && !isNaN(parseFloat(lng));
 };
 
+// The app covers Sri Lanka only; the API always answers with this country.
+const COUNTRY = 'Sri Lanka';
+
+const PAYMENT_OPTIONS = ['Credit Card (Visa/Mastercard)', 'Cash on Arrival', 'Bank Transfer', 'PayPal', 'Crypto', 'AliPay'];
+const SERVICE_OPTIONS = ['Room Service', '24/7 Front Desk', 'Airport Shuttle', 'Daily Housekeeping', 'Laundry', 'Concierge', 'Valet Parking', 'Tour Desk'];
+const LANGUAGE_OPTIONS = ['English', 'Sinhala', 'Tamil', 'Spanish', 'French', 'German', 'Mandarin', 'Arabic', 'Hindi', 'Japanese', 'Russian', 'Italian'];
+
+// Saved values outside the standard options stay visible, so the manager can remove them.
+const withSaved = (options, saved) => [...new Set([...options, ...saved])];
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+
 const DashboardHotels = () => {
   const [view, setView] = useState('list');
   const [hotels, setHotels] = useState([]);
@@ -96,7 +107,7 @@ const DashboardHotels = () => {
   // --- EXPANDED FORM DATA ---
   const [formData, setFormData] = useState({
     name: '', description: '', address: '', city: '', province: '', 
-    postalCode: '', country: '', latitude: '', longitude: '',
+    postalCode: '', country: COUNTRY, latitude: '', longitude: '',
     email: '', phone: '', website: '',
     checkIn: '14:00', checkOut: '11:00', cancellationPolicy: '24', 
     images: [], amenities: [],
@@ -119,8 +130,7 @@ const DashboardHotels = () => {
       api.get('/amenities') 
         .then(res => {
             const rawAm = Array.isArray(res.data) ? res.data : (res.data.data || []);
-            const normalized = rawAm.map(a => ({ ...a, id: a.id || a._id, name: a.name }));
-            setDbAmenities(normalized);
+            setDbAmenities(rawAm.map(a => a.name));
         }).catch(err => console.warn("Global amenities fetch failed:", err));
   }, []);
 
@@ -139,20 +149,6 @@ const DashboardHotels = () => {
     const filtered = hotels.filter(h => h.name.toLowerCase().includes(lowerTerm));
     setFilteredHotels(filtered);
   }, [searchTerm, hotels]);
-
-  useEffect(() => {
-    if (editingHotel && view === 'form') {
-        api.get(`/hotels/${editingHotel.id}/amenities`)
-            .then(res => {
-                const fetchedAmenities = Array.isArray(res.data) ? res.data : (res.data.data || []);
-                const amenityIds = fetchedAmenities.map(item => {
-                    if (typeof item === 'object' && item !== null) return item.amenity_id || item.id || item._id; 
-                    return item; 
-                });
-                setFormData(prev => ({ ...prev, amenities: amenityIds }));
-            }).catch(err => console.error("Failed to fetch hotel amenities:", err));
-    }
-  }, [editingHotel, view]);
 
   // Helper to toggle array items (services, languages, payments)
   const toggleArrayItem = (field, item) => {
@@ -186,13 +182,13 @@ const DashboardHotels = () => {
         setFormData({
             name: hotel.name || '', description: hotel.description || '', address: hotel.address_line_1 || '',
             city: hotel.city || '', province: hotel.province || hotel.state || '', postalCode: hotel.postal_code || '',
-            country: hotel.country || '', 
+            country: COUNTRY, 
             latitude: hotel.latitude ? String(hotel.latitude) : '', 
             longitude: hotel.longitude ? String(hotel.longitude) : '',
             email: hotel.email || '', phone: hotel.phone || '', website: hotel.website || '',
             checkIn: hotel.check_in_time || '14:00', checkOut: hotel.check_out_time || '11:00',
-            cancellationPolicy: hotel.cancellation_policy_hours || '24',
-            images: processedImages, amenities: [],
+            cancellationPolicy: hotel.cancellation_policy_hours ?? '24',
+            images: processedImages, amenities: hotel.amenities || [],
             
             // Map existing structured fields
             type: hotel.property_type || 'Hotel',
@@ -209,7 +205,7 @@ const DashboardHotels = () => {
         });
     } else {
         setFormData({ 
-            name: '', description: '', address: '', city: '', province: '', postalCode: '', country: '', 
+            name: '', description: '', address: '', city: '', province: '', postalCode: '', country: COUNTRY, 
             latitude: '', longitude: '', email: '', phone: '', website: '', 
             checkIn: '14:00', checkOut: '11:00', cancellationPolicy: '24', 
             images: [], amenities: [],
@@ -267,31 +263,25 @@ const DashboardHotels = () => {
       }));
   };
 
-  const moveToSelected = (id) => {
-      if (!formData.amenities.some(a => String(a) === String(id))) {
-          setFormData(prev => ({ ...prev, amenities: [...prev.amenities, id] }));
-      }
+  // Amenities are kept by name: the shared ones and any the manager types in.
+  const isSelected = (name) => formData.amenities.some(a => sameName(a, name));
+
+  const moveToSelected = (name) => {
+      if (!isSelected(name)) setFormData(prev => ({ ...prev, amenities: [...prev.amenities, name] }));
   };
 
-  const moveToAvailable = (id) => {
-      setFormData(prev => ({ ...prev, amenities: prev.amenities.filter(a => String(a) !== String(id)) }));
+  const moveToAvailable = (name) => {
+      setFormData(prev => ({ ...prev, amenities: prev.amenities.filter(a => a !== name) }));
   };
 
   const addNewAmenity = () => {
-      if (!newAmenityText.trim()) return;
       const name = newAmenityText.trim();
-      const existing = dbAmenities.find(a => a.name.toLowerCase() === name.toLowerCase());
-      if (existing) moveToSelected(existing.id); 
-      else {
-          const tempId = name; 
-          setDbAmenities(prev => [...prev, { id: tempId, name: name }]); 
-          setFormData(prev => ({ ...prev, amenities: [...prev.amenities, tempId] }));
-      }
+      if (!name) return;
+      moveToSelected(dbAmenities.find(a => sameName(a, name)) || name);
       setNewAmenityText('');
   };
 
-  const selectedList = dbAmenities.filter(am => formData.amenities.some(id => String(id) === String(am.id)));
-  const availableList = dbAmenities.filter(am => !formData.amenities.some(id => String(id) === String(am.id)));
+  const availableList = dbAmenities.filter(name => !isSelected(name));
 
   // --- SUBMIT LOGIC ---
   const handleSubmit = async (e) => {
@@ -319,13 +309,13 @@ const DashboardHotels = () => {
 
       const payload = {
         name: formData.name, description: formData.description, address_line_1: formData.address,
-        city: formData.city, state: formData.province, postal_code: formData.postalCode || '00000',
+        city: formData.city, state: formData.province, postal_code: formData.postalCode,
         country: formData.country, 
         latitude: formData.latitude ? parseFloat(formData.latitude) : null, 
         longitude: formData.longitude ? parseFloat(formData.longitude) : null,
         email: formData.email, phone: formData.phone, website: formData.website,
         check_in_time: formData.checkIn, check_out_time: formData.checkOut,
-        cancellation_policy_hours: parseInt(formData.cancellationPolicy) || 24,
+        cancellation_policy_hours: formData.cancellationPolicy === '' ? 24 : Number(formData.cancellationPolicy),
         images: finalImages, 
         amenities: formData.amenities,
         
@@ -350,7 +340,7 @@ const DashboardHotels = () => {
       setView('list');
 
     } catch (err) { 
-        alert("Error: " + (err.response?.data?.error || err.message)); 
+        alert(errorMessage(err, 'Could not save the property. Please try again.'));
     } finally { 
         setLoading(false); 
     }
@@ -545,7 +535,8 @@ const DashboardHotels = () => {
                             <div className="form-group"><label>Address <span className="req">*</span></label><input className="form-input" value={formData.address} onChange={e=>setFormData({...formData, address:e.target.value})} required/></div>
                             <div className="form-group"><label>City <span className="req">*</span></label><input className="form-input" value={formData.city} onChange={e=>setFormData({...formData, city:e.target.value})} required/></div>
                             <div className="form-group"><label>Province/State</label><input className="form-input" value={formData.province} onChange={e=>setFormData({...formData, province:e.target.value})}/></div>
-                            <div className="form-group"><label>Country <span className="req">*</span></label><input className="form-input" value={formData.country} onChange={e=>setFormData({...formData, country:e.target.value})} required/></div>
+                            <div className="form-group"><label>Country</label><input className="form-input" value={formData.country} readOnly/></div>
+                            <div className="form-group"><label>Postal Code</label><input className="form-input" maxLength={20} value={formData.postalCode} onChange={e=>setFormData({...formData, postalCode:e.target.value})}/></div>
                             <div className="form-group"><label>Latitude</label><input className="form-input" type="number" step="any" value={formData.latitude} onChange={e=>setFormData({...formData, latitude:e.target.value})}/></div>
                             <div className="form-group"><label>Longitude</label><input className="form-input" type="number" step="any" value={formData.longitude} onChange={e=>setFormData({...formData, longitude:e.target.value})}/></div>
                         </div>
@@ -571,13 +562,14 @@ const DashboardHotels = () => {
                     {/* OPERATIONS & POLICIES */}
                     <div className="form-section">
                         <h4 className="section-heading"><Clock size={18}/> Operations & Contact</h4>
+                        <p style={{ margin: '0 0 16px', fontSize: '0.85rem', color: 'var(--text-secondary, #64748b)' }}>Guests see these contact details on your hotel page.</p>
                         <div className="form-grid-3">
                             <div className="form-group"><label>Email</label><div className="input-with-icon"><Mail size={16}/><input className="form-input" type="email" value={formData.email} onChange={e=>setFormData({...formData, email:e.target.value})}/></div></div>
                             <div className="form-group"><label>Phone</label><div className="input-with-icon"><Phone size={16}/><input className="form-input" value={formData.phone} onChange={e=>setFormData({...formData, phone:e.target.value})}/></div></div>
-                            <div className="form-group"><label>Website</label><input className="form-input" value={formData.website} onChange={e=>setFormData({...formData, website:e.target.value})}/></div>
+                            <div className="form-group"><label>Website</label><input className="form-input" placeholder="https://" value={formData.website} onChange={e=>setFormData({...formData, website:e.target.value})}/></div>
                             <div className="form-group"><label>Check-in</label><input type="time" className="form-input" value={formData.checkIn} onChange={e=>setFormData({...formData, checkIn:e.target.value})}/></div>
                             <div className="form-group"><label>Check-out</label><input type="time" className="form-input" value={formData.checkOut} onChange={e=>setFormData({...formData, checkOut:e.target.value})}/></div>
-                            <div className="form-group"><label>Cancel Window (Hrs)</label><input type="number" className="form-input" value={formData.cancellationPolicy} onChange={e=>setFormData({...formData, cancellationPolicy:e.target.value})}/></div>
+                            <div className="form-group"><label>Cancel Window (Hrs)</label><input type="number" min="0" max="720" className="form-input" value={formData.cancellationPolicy} onChange={e=>setFormData({...formData, cancellationPolicy:e.target.value})}/></div>
                         </div>
                     </div>
 
@@ -609,7 +601,7 @@ const DashboardHotels = () => {
                         
                         <div className="form-group">
                             <label>Additional Custom Rules</label>
-                            <textarea className="form-input" rows={3} placeholder="e.g., Quiet hours strictly from 10 PM to 6 AM." value={formData.rules} onChange={e=>setFormData({...formData, rules:e.target.value})}></textarea>
+                            <textarea className="form-input" rows={3} placeholder="One rule per line, e.g. Quiet hours from 10 PM to 6 AM." value={formData.rules} onChange={e=>setFormData({...formData, rules:e.target.value})}></textarea>
                         </div>
                     </div>
 
@@ -620,7 +612,7 @@ const DashboardHotels = () => {
                         <div style={{ marginBottom: '20px' }}>
                             <label style={{display: 'block', marginBottom: '10px', fontWeight: '600', color: 'var(--text-secondary)'}}>Premium Services</label>
                             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                {['Room Service', '24/7 Front Desk', 'Airport Shuttle', 'Daily Housekeeping', 'Laundry', 'Concierge', 'Valet Parking', 'Tour Desk'].map(srv => (
+                                {withSaved(SERVICE_OPTIONS, formData.services).map(srv => (
                                     <label key={srv} style={pillStyle(formData.services.includes(srv))}>
                                         <input type="checkbox" hidden checked={formData.services.includes(srv)} onChange={() => toggleArrayItem('services', srv)}/>
                                         {formData.services.includes(srv) && <CheckCircle2 size={16} />}
@@ -633,7 +625,7 @@ const DashboardHotels = () => {
                         <div>
                             <label style={{display: 'block', marginBottom: '10px', fontWeight: '600', color: 'var(--text-secondary)'}}>Staff Languages</label>
                             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                {['English', 'Spanish', 'French', 'German', 'Mandarin', 'Arabic', 'Hindi', 'Japanese', 'Russian', 'Italian'].map(lang => (
+                                {withSaved(LANGUAGE_OPTIONS, formData.languages).map(lang => (
                                     <label key={lang} style={pillStyle(formData.languages.includes(lang))}>
                                         <input type="checkbox" hidden checked={formData.languages.includes(lang)} onChange={() => toggleArrayItem('languages', lang)}/>
                                         {formData.languages.includes(lang) && <CheckCircle2 size={16} />}
@@ -648,7 +640,7 @@ const DashboardHotels = () => {
                     <div className="form-section">
                         <h4 className="section-heading"><CreditCard size={18}/> Accepted Payments</h4>
                         <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                            {['Credit Card (Visa/Mastercard)', 'Cash on Arrival', 'Bank Transfer', 'PayPal', 'Crypto', 'AliPay'].map(method => (
+                            {withSaved(PAYMENT_OPTIONS, formData.payments).map(method => (
                                 <label key={method} style={pillStyle(formData.payments.includes(method))}>
                                     <input type="checkbox" hidden checked={formData.payments.includes(method)} onChange={() => toggleArrayItem('payments', method)}/>
                                     {formData.payments.includes(method) && <CheckCircle2 size={16} />}
@@ -662,16 +654,16 @@ const DashboardHotels = () => {
                     <div className="form-section no-border">
                         <h4 className="section-heading"><CheckCircle2 size={18}/> Facility Amenities</h4>
                         <div style={{display:'flex', gap:'10px', marginBottom:'20px', alignItems: 'center'}}>
-                            <input className="form-input" placeholder="Create new amenity..." value={newAmenityText} onChange={e => setNewAmenityText(e.target.value)} style={{maxWidth: '300px'}}/>
+                            <input className="form-input" placeholder="Create new amenity..." maxLength={60} value={newAmenityText} onChange={e => setNewAmenityText(e.target.value)} style={{maxWidth: '300px'}}/>
                             <button type="button" className="btn-ghost" onClick={addNewAmenity}>Add Custom</button>
                         </div>
                         <div className="transfer-container">
                             <div className="transfer-column">
-                                <div className="transfer-header"><span>Selected ({selectedList.length})</span><CheckCircle2 size={16} /></div>
+                                <div className="transfer-header"><span>Selected ({formData.amenities.length})</span><CheckCircle2 size={16} /></div>
                                 <div className="transfer-list">
-                                    {selectedList.map(am => (
-                                        <div key={am.id} className="transfer-item selected-item" onClick={() => moveToAvailable(am.id)}>
-                                            <span>{am.name}</span><MinusCircle size={14} />
+                                    {formData.amenities.map(name => (
+                                        <div key={name} className="transfer-item selected-item" onClick={() => moveToAvailable(name)}>
+                                            <span>{name}</span><MinusCircle size={14} />
                                         </div>
                                     ))}
                                 </div>
@@ -680,9 +672,9 @@ const DashboardHotels = () => {
                             <div className="transfer-column">
                                 <div className="transfer-header"><span>Available ({availableList.length})</span><List size={16} /></div>
                                 <div className="transfer-list">
-                                    {availableList.map(am => (
-                                        <div key={am.id} className="transfer-item available-item" onClick={() => moveToSelected(am.id)}>
-                                            <span>{am.name}</span><Plus size={14} />
+                                    {availableList.map(name => (
+                                        <div key={name} className="transfer-item available-item" onClick={() => moveToSelected(name)}>
+                                            <span>{name}</span><Plus size={14} />
                                         </div>
                                     ))}
                                 </div>

@@ -5,7 +5,8 @@ import {
   MapPin, Star, Check, Wifi, Car, Coffee, Info, ArrowRight, 
   ShieldCheck, Utensils, Calendar, Users, TrendingUp, 
   Maximize, Mountain, User, Clock, AlertCircle, Ban, Dog, Globe,
-  Bed, Eye, X, Image as ImageIcon, Heart, BedDouble, Bath, ChevronLeft, ChevronRight
+  Bed, Eye, X, Image as ImageIcon, Heart, BedDouble, Bath, ChevronLeft, ChevronRight,
+  Phone, Mail, CreditCard
 } from 'lucide-react';
 import { useUser } from '../context/userContext';
 import { useWishlist } from '../context/WishlistContext'; 
@@ -307,6 +308,17 @@ const handleReserve = () => {
                     <div className="hotel-info-grid">
                         {/* Column 1: Services & Languages */}
                         <div>
+                            {safeParse(hotel.amenities).length > 0 && (
+                                <>
+                                    <h3 className="sub-title"><Check size={18}/> Amenities</h3>
+                                    <div className="amenities-container mb-24">
+                                        {safeParse(hotel.amenities).map(name => (
+                                            <div key={name} className="amenity-pill"><Check size={16} /> {name}</div>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+
                             <h3 className="sub-title"><ShieldCheck size={18}/> Premium Services</h3>
                             <div className="amenities-container">
                                 {safeParse(hotel.services).length > 0 ? (
@@ -328,6 +340,30 @@ const handleReserve = () => {
                                     <span className="muted-text">English</span>
                                 )}
                             </div>
+
+                            {safeParse(hotel.accepted_payments).length > 0 && (
+                                <>
+                                    <h3 className="sub-title mt-24"><CreditCard size={18}/> Accepted Payments</h3>
+                                    <div className="lang-container">
+                                        {safeParse(hotel.accepted_payments).map(method => (
+                                            <span key={method} className="lang-pill">{method}</span>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+
+                            {(hotel.phone || hotel.email || hotel.website) && (
+                                <>
+                                    <h3 className="sub-title mt-24"><Phone size={18}/> Contact</h3>
+                                    <ul className="rules-list contact-list">
+                                        {hotel.phone && <li><a href={`tel:${hotel.phone.replace(/[^+\d]/g, '')}`}><Phone size={14}/> {hotel.phone}</a></li>}
+                                        {hotel.email && <li><a href={`mailto:${hotel.email}`}><Mail size={14}/> {hotel.email}</a></li>}
+                                        {/^https?:\/\//i.test(hotel.website || '') && (
+                                            <li><a href={hotel.website} target="_blank" rel="noopener noreferrer nofollow"><Globe size={14}/> {hotel.website}</a></li>
+                                        )}
+                                    </ul>
+                                </>
+                            )}
                         </div>
 
                         {/* Column 2: House Rules & Allowances */}
@@ -343,6 +379,10 @@ const handleReserve = () => {
                                     <strong>{hotel.check_out_time || '11:00'}</strong>
                                 </li>
                                 <li>
+                                    <span className="rule-label">Free cancellation</span>
+                                    <strong>{hotel.cancellation_policy_hours === 0 ? 'Before check-in day' : `Until ${hotel.cancellation_policy_hours ?? 24}h before check-in`}</strong>
+                                </li>
+                                <li>
                                     <span className="rule-label">Min Age</span> 
                                     <strong>{hotel.min_age || 18}+</strong>
                                 </li>
@@ -355,12 +395,16 @@ const handleReserve = () => {
                                     <strong className={hotel.pets_allowed ? 'status-green' : 'status-red'}>{hotel.pets_allowed ? 'Allowed' : 'Not Allowed'}</strong>
                                 </li>
                                 <li>
+                                    <span className="rule-label">Smoking</span>
+                                    <strong className={hotel.smoking_allowed ? 'status-green' : 'status-red'}>{hotel.smoking_allowed ? 'Allowed' : 'Not Allowed'}</strong>
+                                </li>
+                                <li>
                                     <span className="rule-label">Parties</span> 
                                     <strong className={hotel.parties_allowed ? 'status-green' : 'status-red'}>{hotel.parties_allowed ? 'Allowed' : 'Not Allowed'}</strong>
                                 </li>
                             </ul>
                             {hotel.custom_rules && (
-                                <div className="custom-rules-text">"{hotel.custom_rules}"</div>
+                                <div className="custom-rules-text">{hotel.custom_rules}</div>
                             )}
                         </div>
                     </div>

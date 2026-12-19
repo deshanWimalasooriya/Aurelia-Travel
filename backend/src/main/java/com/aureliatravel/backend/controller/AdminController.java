@@ -170,7 +170,7 @@ public class AdminController {
     @GetMapping("/hotels")
     public Map<String, Object> hotels() {
         return Map.of("success", true, "data",
-                hotelRepository.findAll().stream().map(hotelService::toHotelSummary).toList());
+                hotelRepository.findAll().stream().map(hotelService::toHotelDetails).toList());
     }
 
     /** Approve, reject or re-queue a hotel; only approved and active hotels are public (NS-24). */

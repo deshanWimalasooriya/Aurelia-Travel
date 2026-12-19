@@ -81,7 +81,7 @@ export default function PropertyOnboarding() {
         type: '', category: 'Standard', listingStyle: 'single', propertyCount: 1,
         name: '', description: '', starRating: 3,
         lat: 6.9271, lng: 79.8612, 
-        address: '', city: '', province: '', country: '', postalCode: '',
+        address: '', city: '', province: '', country: 'Sri Lanka', postalCode: '',
         amenities: [], services: [], languages: [], payments: [],
         
         checkIn: '14:00', checkOut: '11:00', rules: '', cancellationPolicy: '24',
@@ -164,7 +164,6 @@ export default function PropertyOnboarding() {
                     address: data.address.road || data.display_name.split(',')[0] || prev.address,
                     city: data.address.city || data.address.town || data.address.state_district || prev.city,
                     province: data.address.state || prev.province,
-                    country: data.address.country || prev.country,
                     postalCode: data.address.postcode || prev.postalCode
                 }));
             }
@@ -228,33 +227,22 @@ export default function PropertyOnboarding() {
                 uploadedHotelImages = urls.map((url, i) => ({ url, isPrimary: i === 0 }));
             }
 
-            const compiledRules = `
-                <ul>
-                    <li><strong>Minimum Age:</strong> ${propData.minAge}</li>
-                    <li><strong>Damage Deposit:</strong> $${propData.damageDeposit}</li>
-                    <li><strong>Pets:</strong> ${propData.petsAllowed ? 'Allowed' : 'Not Allowed'}</li>
-                    <li><strong>Smoking:</strong> ${propData.smokingAllowed ? 'Allowed' : 'Not Allowed'}</li>
-                    <li><strong>Parties:</strong> ${propData.partiesAllowed ? 'Allowed' : 'Not Allowed'}</li>
-                </ul>
-                ${propData.rules ? `<p><strong>Additional Rules:</strong> ${propData.rules}</p>` : ''}
-            `;
-
             // 2. Create Clean Structured Hotel Payload 
             const hotelPayload = {
                 name: propData.name, 
                 description: propData.description, // No more HTML compiling here!
                 property_type: propData.type,
                 star_rating: propData.starRating,
-                address_line_1: propData.address, city: propData.city, country: propData.country, postal_code: propData.postalCode,
+                address_line_1: propData.address, city: propData.city, state: propData.province, country: propData.country, postal_code: propData.postalCode,
                 latitude: propData.lat, longitude: propData.lng,
                 check_in_time: propData.checkIn, check_out_time: propData.checkOut,
-                cancellation_policy_hours: parseInt(propData.cancellationPolicy) || 24, 
+                cancellation_policy_hours: propData.cancellationPolicy === '' ? 24 : Number(propData.cancellationPolicy),
                 
                 // NEW STRUCTURED FIELDS
                 pets_allowed: propData.petsAllowed,
                 smoking_allowed: propData.smokingAllowed,
                 parties_allowed: propData.partiesAllowed,
-                min_age: parseInt(propData.minAge),
+                min_age: parseInt(propData.minAge) || 18,
                 damage_deposit: parseFloat(propData.damageDeposit) || 0,
                 services: propData.services,
                 languages: propData.languages,
@@ -399,7 +387,7 @@ export default function PropertyOnboarding() {
                                         <div className="form-group"><label>City</label><input value={propData.city} onChange={e=>setPropData({...propData, city: e.target.value})} className="form-input"/></div>
                                         <div className="form-group"><label>State / Province</label><input value={propData.province} onChange={e=>setPropData({...propData, province: e.target.value})} className="form-input"/></div>
                                         <div className="form-row">
-                                            <div className="form-group"><label>Country</label><input value={propData.country} onChange={e=>setPropData({...propData, country: e.target.value})} className="form-input"/></div>
+                                            <div className="form-group"><label>Country</label><input value={propData.country} readOnly className="form-input"/></div>
                                             <div className="form-group"><label>Postal Code</label><input value={propData.postalCode} onChange={e=>setPropData({...propData, postalCode: e.target.value})} className="form-input"/></div>
                                         </div>
                                     </div>

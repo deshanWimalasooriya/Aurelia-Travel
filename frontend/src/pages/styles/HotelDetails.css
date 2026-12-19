@@ -172,7 +172,9 @@
 .status-green { color: #10b981; }
 .status-red { color: #ef4444; }
 
+.contact-list a { display: inline-flex; align-items: center; gap: 8px; color: var(--color-primary); overflow-wrap: anywhere; }
 .custom-rules-text {
+    white-space: pre-line;
     margin-top: 16px; padding-top: 16px; border-top: 1px dashed #cbd5e1;
     font-size: 0.85rem; color: var(--text-secondary); font-style: italic;
 }
