@@ -24,6 +24,9 @@ BEGIN
         WHERE n.nspname = 'public'
           AND c.relkind IN ('r', 'p')
           AND pg_get_userbyid(c.relowner) = current_user
+          -- Flyway reads its history table from an open transaction on a second connection while
+          -- this runs, so ALTER TABLE on it would wait forever. Its grants are removed below.
+          AND c.relname <> 'flyway_schema_history'
     LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t.relname);
     END LOOP;
