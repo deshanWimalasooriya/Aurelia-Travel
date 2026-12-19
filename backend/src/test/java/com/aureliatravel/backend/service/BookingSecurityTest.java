@@ -315,4 +315,49 @@ class BookingSecurityTest {
         assertEquals("expired", stale.getStatus());
         assertTrue(slots.stream().allMatch(s -> s.getAvailableQuantity() == 6));
     }
+
+    // ---------------------------------------------------------------- guest directory
+
+    private Booking stay(long id, Long userId, String email, String status, String price, int daysFromNow) {
+        Booking b = new Booking();
+        b.setId(id);
+        b.setUserId(userId);
+        b.setHotelId(1L);
+        b.setGuestFirstName("Guest" + id);
+        b.setGuestEmail(email);
+        b.setStatus(status);
+        b.setTotalPrice(new BigDecimal(price));
+        b.setCheckIn(LocalDate.now().plusDays(daysFromNow));
+        return b;
+    }
+
+    @Test
+    void guestDirectoryGroupsRealStaysOfTheManagersOwnHotels() {
+        when(hotelRepository.findByManagerIdOrderByCreatedAtDesc(50L)).thenReturn(List.of(hotel));
+        when(bookingRepository.findByHotelIdInOrderByCreatedAtDesc(List.of(1L))).thenReturn(List.of(
+                stay(6, 7L, "new@example.com", "confirmed", "100.00", 5),
+                stay(5, 7L, "old@example.com", "completed", "250.00", -20),
+                stay(4, null, "Walk@Example.com", "completed", "80.00", -3),
+                stay(3, null, "walk@example.com ", "completed", "20.00", -9),
+                stay(2, 8L, "never@example.com", "cancelled", "999.00", 4),
+                stay(1, 9L, "hold@example.com", "pending", "999.00", 4)));
+
+        List<Map<String, Object>> guests = service.managerGuests(hotelManager);
+
+        assertEquals(2, guests.size());
+        Map<String, Object> first = guests.get(0);
+        assertEquals("new@example.com", first.get("email"));
+        assertEquals(2, first.get("total_bookings"));
+        assertEquals(new BigDecimal("350.00"), first.get("total_spent"));
+        assertEquals(LocalDate.now().minusDays(20), first.get("last_visit"));
+        assertEquals(LocalDate.now().plusDays(5), first.get("next_visit"));
+        assertEquals(2, guests.get(1).get("total_bookings"));
+        assertNull(guests.get(1).get("next_visit"));
+    }
+
+    @Test
+    void managerWithoutHotelsSeesNoGuests() {
+        assertTrue(service.managerGuests(otherManager).isEmpty());
+        verify(bookingRepository, never()).findByHotelIdInOrderByCreatedAtDesc(any());
+    }
 }

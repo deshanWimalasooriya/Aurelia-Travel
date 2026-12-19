@@ -59,6 +59,13 @@ public class BookingController {
         return Map.of("success", true, "data", bookingService.managerBookings(principal));
     }
 
+    /** The guest directory: people who have stayed, or will stay, at the manager's hotels. */
+    @GetMapping("/manager/guests")
+    @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
+    public Map<String, Object> managerGuests(@AuthenticationPrincipal AuthUserPrincipal principal) {
+        return Map.of("success", true, "data", bookingService.managerGuests(principal));
+    }
+
     @GetMapping("/hotel/{hotelId}")
     @PreAuthorize("hasAnyRole('HOTEL_MANAGER','ADMIN')")
     public Map<String, Object> hotelBookings(
