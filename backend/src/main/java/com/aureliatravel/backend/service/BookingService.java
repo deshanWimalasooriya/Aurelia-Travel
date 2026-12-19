@@ -19,6 +19,10 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -39,6 +43,7 @@ import java.util.*;
  *   <li>Confirming never marks a payment as succeeded: there is no payment provider yet, so the
  *       transaction stays pending until the hotel records the payment.</li>
  *   <li>Status changes follow {@link #TRANSITIONS}; cancelled bookings are kept, not deleted.</li>
+ *   <li>Guests can cancel until the deadline stored with their booking; the hotel can at any time.</li>
  *   <li>Unconfirmed holds expire and give their rooms back.</li>
  * </ul>
  */
@@ -49,6 +54,10 @@ public class BookingService {
 
     public static final Duration PENDING_HOLD = Duration.ofMinutes(30);
     static final int MAX_ROOMS_PER_BOOKING = 10;
+    /** Every hotel is in Sri Lanka, so check-in times are Sri Lankan whatever the server's zone. */
+    static final ZoneId HOTEL_ZONE = ZoneId.of("Asia/Colombo");
+    private static final DateTimeFormatter DEADLINE_FORMAT =
+            DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH).withZone(HOTEL_ZONE);
     static final Set<String> PAYMENT_METHODS = Set.of("card", "arrival");
     static final Map<String, Set<String>> TRANSITIONS = Map.of(
             "pending", Set.of("confirmed", "cancelled", "expired"),
@@ -187,6 +196,7 @@ public class BookingService {
         booking.setRoomId(room.getId());
         booking.setCheckIn(checkIn);
         booking.setCheckOut(checkOut);
+        booking.setCancelUntil(cancelDeadline(checkIn, hotel));
         booking.setGuests(guests);
         booking.setRoomCount(roomCount);
         booking.setTotalPrice(totalPrice);
@@ -245,7 +255,7 @@ public class BookingService {
      */
     @Transactional
     public Map<String, Object> confirmBooking(Long bookingId, Map<String, Object> req, AuthUserPrincipal principal) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findAndLockById(bookingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
 
@@ -404,7 +414,7 @@ public class BookingService {
     /** Hotel manager or admin moves a booking along {@link #TRANSITIONS} (NS-14). */
     @Transactional
     public Map<String, Object> updateStatus(Long bookingId, String status, AuthUserPrincipal principal) {
-        Booking booking = bookingRepository.findById(bookingId)
+        Booking booking = bookingRepository.findAndLockById(bookingId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
         if (hotel == null || !HotelService.canManage(hotel, principal)) {
@@ -414,18 +424,22 @@ public class BookingService {
         if (!TRANSITIONS.containsKey(target) || "expired".equals(target)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown booking status: " + status);
         }
-        transition(booking, target);
+        if ("cancelled".equals(target)) {
+            cancel(booking, hotel, principal);
+        } else {
+            transition(booking, target);
+        }
         return Map.of("success", true, "data", toBookingMap(booking, hotel, null));
     }
 
     /**
      * Cancels a booking and gives its rooms back. The row is kept for the guest's history and the
-     * hotel's records (NS-14). Travellers can cancel up to the day before check-in; the hotel's
-     * manager and admins at any time.
+     * hotel's records (NS-14). Guests can cancel until {@link #cancelDeadline}, or at any time
+     * while the booking is still an unconfirmed hold; the hotel's manager and admins at any time.
      */
     @Transactional
     public Map<String, Object> cancelBooking(Long id, AuthUserPrincipal principal) {
-        Booking booking = bookingRepository.findById(id)
+        Booking booking = bookingRepository.findAndLockById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found"));
         Hotel hotel = hotelRepository.findById(booking.getHotelId()).orElse(null);
         boolean isOwner = principal != null && booking.getUserId() != null && Objects.equals(booking.getUserId(), principal.getId());
@@ -434,11 +448,79 @@ public class BookingService {
         if (!isOwner && !isHotelManager) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not authorized to cancel this booking");
         }
-        if (!isHotelManager && !LocalDate.now().isBefore(booking.getCheckIn())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Bookings can only be cancelled before the check-in date. Please contact the hotel.");
+        if (!isHotelManager && "confirmed".equalsIgnoreCase(booking.getStatus())) {
+            Instant deadline = cancelDeadline(booking, hotel);
+            if (!Instant.now().isBefore(deadline)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "This booking could be cancelled until "
+                        + DEADLINE_FORMAT.format(deadline) + " (Sri Lanka time). Please contact the hotel.");
+            }
+        }
+        cancel(booking, hotel, principal);
+        return Map.of("success", true, "message", "Booking cancelled");
+    }
+
+    private void cancel(Booking booking, Hotel hotel, AuthUserPrincipal actor) {
+        if ("cancelled".equalsIgnoreCase(booking.getStatus())) {
+            return; // A repeated click: nothing to undo, nobody to tell again.
         }
         transition(booking, "cancelled");
-        return Map.of("success", true, "message", "Booking cancelled");
+
+        boolean refundDue = false;
+        for (PaymentTransaction tx : paymentTransactionRepository.findByBookingId(booking.getId())) {
+            if ("pending".equalsIgnoreCase(tx.getStatus())) {
+                tx.setStatus("cancelled"); // Nothing was collected, so nothing is owed any more.
+                paymentTransactionRepository.save(tx);
+            } else if ("succeeded".equalsIgnoreCase(tx.getStatus())) {
+                refundDue = true; // Kept as it is: the money was received and has to be returned.
+            }
+        }
+
+        String hotelName = hotel != null ? hotel.getName() : "the hotel";
+        String what = "Booking " + booking.getBookingReference() + " at " + hotelName + " was cancelled.";
+        if (hotel != null) {
+            notifyUnlessActor(hotel.getManagerId(), actor,
+                    what + (refundDue ? " It was already paid, so a refund is due." : ""), "/admin/bookings");
+        }
+        notifyUnlessActor(booking.getUserId(), actor, what, "/my-bookings");
+    }
+
+    private void notifyUnlessActor(Long userId, AuthUserPrincipal actor, String message, String link) {
+        if (userId == null || (actor != null && Objects.equals(userId, actor.getId()))) {
+            return;
+        }
+        Notification n = new Notification();
+        n.setUserId(userId);
+        n.setTitle("Booking Cancelled");
+        n.setMessage(message);
+        n.setType("booking");
+        n.setLink(link);
+        notificationRepository.save(n);
+    }
+
+    private static Instant cancelDeadline(Booking booking, Hotel hotel) {
+        return booking.getCancelUntil() != null ? booking.getCancelUntil() : cancelDeadline(booking.getCheckIn(), hotel);
+    }
+
+    /** The hotel's check-in time on the first day, minus its cancellation window. */
+    static Instant cancelDeadline(LocalDate checkIn, Hotel hotel) {
+        LocalTime time = LocalTime.of(14, 0);
+        int hours = 24;
+        if (hotel != null) {
+            if (hotel.getCancellationPolicyHours() != null) {
+                hours = hotel.getCancellationPolicyHours();
+            }
+            try {
+                if (hotel.getCheckInTime() != null) time = LocalTime.parse(hotel.getCheckInTime());
+            } catch (DateTimeParseException ex) {
+                log.warn("Hotel {} has an unreadable check-in time; using {}", hotel.getId(), time);
+            }
+        }
+        return checkIn.atTime(time).atZone(HOTEL_ZONE).toInstant().minus(Duration.ofHours(hours));
+    }
+
+    private static boolean guestCanCancel(Booking booking, Instant deadline) {
+        return "pending".equalsIgnoreCase(booking.getStatus())
+                || ("confirmed".equalsIgnoreCase(booking.getStatus()) && Instant.now().isBefore(deadline));
     }
 
     /**
@@ -540,6 +622,11 @@ public class BookingService {
         map.put("commission", b.getCommission());
         map.put("commission_status", b.getCommissionStatus());
         map.put("status", b.getStatus());
+        if (b.getCheckIn() != null) {
+            Instant deadline = cancelDeadline(b, hotel);
+            map.put("cancel_until", deadline);
+            map.put("can_cancel", guestCanCancel(b, deadline));
+        }
         map.put("payment_method", b.getPaymentMethod());
         map.put("guest_first_name", b.getGuestFirstName());
         map.put("guest_last_name", b.getGuestLastName());

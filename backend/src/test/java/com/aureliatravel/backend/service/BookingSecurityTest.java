@@ -24,6 +24,7 @@ class BookingSecurityTest {
     private RoomRepository roomRepository;
     private RoomAvailabilityRepository availabilityRepository;
     private PaymentTransactionRepository paymentRepository;
+    private NotificationRepository notificationRepository;
     private BookingService service;
 
     private final AuthUserPrincipal traveller = new AuthUserPrincipal(7L, "t@example.com", "USER", "T", "T");
@@ -45,8 +46,9 @@ class BookingSecurityTest {
         roomRepository = mock(RoomRepository.class);
         availabilityRepository = mock(RoomAvailabilityRepository.class);
         paymentRepository = mock(PaymentTransactionRepository.class);
+        notificationRepository = mock(NotificationRepository.class);
         service = new BookingService(bookingRepository, hotelRepository, roomRepository, availabilityRepository,
-                paymentRepository, mock(NotificationRepository.class));
+                paymentRepository, notificationRepository);
 
         hotel = new Hotel();
         hotel.setId(1L);
@@ -100,6 +102,7 @@ class BookingSecurityTest {
         b.setStatus("pending");
         b.setGuestTokenHash(guestTokenHash);
         when(bookingRepository.findById(500L)).thenReturn(Optional.of(b));
+        when(bookingRepository.findAndLockById(500L)).thenReturn(Optional.of(b));
         return b;
     }
 
@@ -296,6 +299,90 @@ class BookingSecurityTest {
         when(availabilityRepository.findAndLockForStay(any(), any(), any())).thenReturn(List.of());
         service.cancelBooking(500L, hotelManager);
         assertEquals("cancelled", b.getStatus());
+    }
+
+    @Test
+    void guestCanCancelUntilTheHotelsWindowCloses() {
+        // Check-in is in 10 days.
+        Booking b = pendingBooking(7L, null);
+        b.setStatus("confirmed");
+        hotel.setCancellationPolicyHours(12 * 24);
+        assertEquals(409, status(assertThrows(ResponseStatusException.class, () -> service.cancelBooking(500L, traveller))));
+        assertEquals("confirmed", b.getStatus());
+        verify(availabilityRepository, never()).saveAll(any());
+        assertEquals(false, service.getById(500L, traveller).get("can_cancel"));
+
+        hotel.setCancellationPolicyHours(8 * 24);
+        assertEquals(true, service.getById(500L, traveller).get("can_cancel"));
+        service.cancelBooking(500L, traveller);
+        assertEquals("cancelled", b.getStatus());
+        assertEquals(false, service.getById(500L, traveller).get("can_cancel"));
+    }
+
+    @Test
+    void deadlineIsCountedBackFromCheckInTimeInSriLanka() {
+        hotel.setCheckInTime("15:30");
+        hotel.setCancellationPolicyHours(48);
+        LocalDate day = LocalDate.of(2027, 3, 10);
+        assertEquals(Instant.parse("2027-03-08T10:00:00Z"), BookingService.cancelDeadline(day, hotel));
+        hotel.setCancellationPolicyHours(0);
+        assertEquals(Instant.parse("2027-03-10T10:00:00Z"), BookingService.cancelDeadline(day, hotel));
+    }
+
+    @Test
+    void changingTheHotelPolicyDoesNotChangeExistingBookings() {
+        hotel.setCancellationPolicyHours(24);
+        Object promised = ((Map<?, ?>) service.createBooking(bookingRequest(), traveller).get("data")).get("cancel_until");
+        assertEquals(BookingService.cancelDeadline(checkIn, hotel), promised);
+
+        Booking b = pendingBooking(7L, null);
+        b.setStatus("confirmed");
+        b.setCancelUntil((Instant) promised);
+        hotel.setCancellationPolicyHours(720);
+        service.cancelBooking(500L, traveller);
+        assertEquals("cancelled", b.getStatus());
+    }
+
+    @Test
+    void unconfirmedHoldCanBeDroppedEvenAfterTheDeadline() {
+        Booking b = pendingBooking(7L, null);
+        b.setCancelUntil(Instant.now().minusSeconds(60));
+        service.cancelBooking(500L, traveller);
+        assertEquals("cancelled", b.getStatus());
+    }
+
+    @Test
+    void cancellingTwiceReturnsRoomsAndNotifiesOnce() {
+        pendingBooking(7L, null).setStatus("confirmed");
+        service.cancelBooking(500L, traveller);
+        service.cancelBooking(500L, traveller);
+        assertTrue(slots.stream().allMatch(s -> s.getAvailableQuantity() == 6));
+        assertEquals("cancelled", tx.getStatus());
+        verify(notificationRepository, times(1)).save(argThat(n -> n.getUserId().equals(50L)));
+        verifyNoMoreInteractions(notificationRepository);
+    }
+
+    @Test
+    void hotelCancellingTellsTheGuest() {
+        pendingBooking(7L, null).setStatus("confirmed");
+        service.updateStatus(500L, "cancelled", hotelManager);
+        verify(notificationRepository, times(1)).save(argThat(n -> n.getUserId().equals(7L)));
+        verifyNoMoreInteractions(notificationRepository);
+    }
+
+    @Test
+    void receivedPaymentIsKeptAndFlaggedForRefund() {
+        tx.setStatus("succeeded");
+        pendingBooking(7L, null).setStatus("confirmed");
+        service.cancelBooking(500L, traveller);
+        assertEquals("succeeded", tx.getStatus());
+        verify(notificationRepository).save(argThat(n -> n.getMessage().contains("refund is due")));
+    }
+
+    @Test
+    void completedBookingCannotBeCancelled() {
+        pendingBooking(7L, null).setStatus("completed");
+        assertEquals(409, status(assertThrows(ResponseStatusException.class, () -> service.cancelBooking(500L, traveller))));
     }
 
     @Test

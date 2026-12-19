@@ -384,7 +384,7 @@ const handleReserve = () => {
                                 </li>
                                 <li>
                                     <span className="rule-label">Free cancellation</span>
-                                    <strong>{hotel.cancellation_policy_hours === 0 ? 'Before check-in day' : `Until ${hotel.cancellation_policy_hours ?? 24}h before check-in`}</strong>
+                                    <strong>{hotel.cancellation_policy_hours === 0 ? 'Until check-in time' : `Until ${hotel.cancellation_policy_hours ?? 24}h before check-in`}</strong>
                                 </li>
                                 <li>
                                     <span className="rule-label">Min Age</span> 

@@ -9,6 +9,7 @@ import { normalizeServerTripToUi } from '../utils/tripMapper';
 import { getUserDisplayName, getUserInitial } from '../utils/normalizeUser';
 import { motion, AnimatePresence } from 'framer-motion'; 
 import HotelCard from '../components/ui/HotelCard';
+import BookingCard from '../components/ui/BookingCard';
 
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { 
@@ -17,7 +18,7 @@ import {
   HelpCircle, ShieldCheck, Scale, FileText, Home, 
   ChevronRight, Loader2, Camera, Check, Plus, Trash2, 
   AlertTriangle, Download, LogOut, CheckCircle2,
-  Calendar, MapPin, Clock, Star, X, BedDouble, Ticket, Building2, CornerDownRight, Eye, EyeOff,
+  Calendar, Star, X, Ticket, Building2, CornerDownRight, Eye, EyeOff,
   Compass, Route, Play, RotateCcw, Sparkles, Edit3, Radio, Flag, RefreshCw
 } from 'lucide-react'; 
 import './styles/profile.css';
@@ -443,11 +444,8 @@ export default function Profile() {
 
   // --- BOOKINGS & REVIEWS HELPER FUNCTIONS ---
   
-  const calculateNights = (start, end) => {
-    if(!start || !end) return 1;
-    const s = new Date(start); const e = new Date(end);
-    return Math.max(1, Math.ceil(Math.abs(e-s)/(1000*60*60*24)));
-  };
+  const handleCancelled = (id) =>
+      setBookings(prev => prev.map(b => (b.id === id ? { ...b, status: 'cancelled', can_cancel: false } : b)));
 
   const handleOpenReview = (booking) => {
     const targetHotelId = booking.hotel?.id || booking.hotel_id;
@@ -466,15 +464,6 @@ export default function Profile() {
         alert("Thank you for your review!");
         setShowReviewModal(false);
     } catch (err) { alert(err.response?.data?.message || "Failed to submit review."); }
-  };
-
-  const getStatusStyle = (status) => {
-    switch(status?.toLowerCase()) {
-        case 'confirmed': return 'status-confirmed';
-        case 'completed': return 'status-completed';
-        case 'cancelled': return 'status-cancelled';
-        default: return 'status-pending';
-    }
   };
 
   const renderStars = (rating) => {
@@ -1441,73 +1430,9 @@ export default function Profile() {
                                                 <button className="btn-primary" onClick={() => navigate('/hotel-showcase')} style={{marginTop: '20px'}}>Explore Hotels</button>
                                             </div>
                                         ) : (
-                                            bookings.map(booking => {
-                                                const hotelImage = booking.hotel?.image || booking.hotel_image || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=600&q=80';
-                                                const hotelName = booking.hotel?.name || booking.hotel_name || "Hotel Reservation";
-                                                const roomTitle = booking.room?.title || booking.room_title || "Standard Room";
-                                                const location = booking.hotel?.city || booking.hotel_city || "Destination";
-                                                const checkIn = new Date(booking.checkIn || booking.check_in);
-                                                const checkOut = new Date(booking.checkOut || booking.check_out);
-                                                const nights = calculateNights(checkIn, checkOut);
-                                                const totalPrice = Number(booking.totalPrice || booking.total_price || 0);
-
-                                                return (
-                                                    <motion.div key={booking.id} className="booking-ticket-card" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-                                                        <div className="btc-image">
-                                                            <img src={hotelImage} alt={hotelName} />
-                                                            <div className={`btc-status-badge ${getStatusStyle(booking.status)}`}>{booking.status}</div>
-                                                        </div>
-                                                        
-                                                        <div className="btc-content">
-                                                            <div className="btc-header">
-                                                                <div>
-                                                                    <h3 className="btc-hotel-name">{hotelName}</h3>
-                                                                    <span className="btc-location"><MapPin size={14}/> {location}</span>
-                                                                </div>
-                                                                <div className="btc-price-block">
-                                                                    <span className="price-label">Total Amount</span>
-                                                                    <span className="price-value">${totalPrice.toLocaleString()}</span>
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="btc-room-info">
-                                                                <span className="room-badge"><BedDouble size={14}/> {roomTitle}</span>
-                                                                <span className="guest-badge"><Users size={14}/> {booking.adults || 1} Adults {booking.children > 0 ? `, ${booking.children} Kids` : ''}</span>
-                                                            </div>
-
-                                                            <div className="btc-dates-row">
-                                                                <div className="date-box">
-                                                                    <span className="date-label">Check-In</span>
-                                                                    <span className="date-value">{checkIn.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-                                                                </div>
-                                                                <div className="date-divider">
-                                                                    <div className="line"></div>
-                                                                    <span className="nights-pill"><Clock size={12}/> {nights} Nights</span>
-                                                                    <div className="line"></div>
-                                                                </div>
-                                                                <div className="date-box right">
-                                                                    <span className="date-label">Check-Out</span>
-                                                                    <span className="date-value">{checkOut.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-                                                                </div>
-                                                            </div>
-
-                                                            <div className="btc-footer">
-                                                                <div className="payment-info">
-                                                                    <CreditCard size={14}/> Payment: <strong>{booking.payment_status || 'Paid'}</strong>
-                                                                </div>
-                                                                <div className="btc-actions">
-                                                                    <button className="btn-ghost-small" onClick={() => navigate(`/hotel/${booking.hotel_id || booking.hotel?.id}`)}>View Hotel</button>
-                                                                    {(booking.status === 'completed' || booking.status === 'confirmed') && (
-                                                                        <button className="btn-primary-small" onClick={() => handleOpenReview(booking)}>
-                                                                            <MessageSquare size={14} /> Review
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                        </div>
-                                                    </motion.div>
-                                                );
-                                            })
+                                            bookings.map(booking => (
+                                                <BookingCard key={booking.id} booking={booking} onReview={handleOpenReview} onCancelled={handleCancelled} />
+                                            ))
                                         )}
                                     </div>
                                 </motion.div>

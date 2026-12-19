@@ -60,6 +60,7 @@ On startup, Flyway automatically executes:
 - `V14__room_management_fields.sql`
 - `V15__hotel_contact_and_policies.sql`
 - `V16__review_title.sql`
+- `V17__booking_cancellation_deadline.sql`
 
 Verify health at `http://localhost:8080/actuator/health`.
 

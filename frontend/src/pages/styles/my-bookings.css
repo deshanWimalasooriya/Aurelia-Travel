@@ -236,6 +236,25 @@
     background: #1e293b;
 }
 
+.btc-cancel-note { font-size: 0.75rem; color: var(--text-secondary); }
+
+.btn-cancel-small {
+    background: transparent;
+    border: 1px solid #fca5a5;
+    color: #b91c1c;
+}
+
+.btn-cancel-small:hover { background: #fef2f2; }
+
+.btc-cancel-error { color: #b91c1c; font-size: 0.9rem; margin-top: 12px; }
+
+.btc-cancel-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+
+.btc-cancel-actions button { padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+.btc-cancel-actions button:disabled { opacity: 0.6; cursor: not-allowed; }
+.btn-keep { background: transparent; border: 1px solid var(--border-subtle); color: var(--text-main); }
+.btn-cancel-confirm { background: #b91c1c; border: 1px solid #b91c1c; color: #fff; }
+
 /* Mobile Responsiveness */
 @media (max-width: 768px) {
     .booking-ticket-card { flex-direction: column; }

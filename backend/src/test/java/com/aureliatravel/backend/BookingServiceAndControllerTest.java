@@ -251,7 +251,7 @@ class BookingServiceAndControllerTest {
         RoomAvailability s1 = slot(10L, checkIn, 1, null);
         RoomAvailability s2 = slot(10L, checkIn.plusDays(1), 0, null);
 
-        when(bookingRepository.findById(500L)).thenReturn(Optional.of(existing));
+        when(bookingRepository.findAndLockById(500L)).thenReturn(Optional.of(existing));
         when(hotelRepository.findById(1L)).thenReturn(Optional.of(sampleHotel(1L, 50L)));
         when(availabilityRepository.findAndLockForStay(10L, checkIn, checkOut)).thenReturn(List.of(s1, s2));
 

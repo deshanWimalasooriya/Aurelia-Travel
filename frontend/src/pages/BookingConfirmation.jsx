@@ -4,6 +4,7 @@ import api from '../services/api';
 import { useUser } from '../context/userContext';
 import { CheckCircle, AlertCircle, CreditCard, User, Calendar, MapPin, Info, Clock } from 'lucide-react';
 import './styles/BookingConfirmation.css';
+import { formatDeadline } from '../utils/bookingDisplay';
 
 const BookingConfirmation = () => {
     const location = useLocation();
@@ -27,6 +28,7 @@ const BookingConfirmation = () => {
     const [currentStep, setCurrentStep] = useState(isResuming ? 3 : 2);
     const [draftBookingId, setDraftBookingId] = useState(isResuming ? savedDraft.bookingId : null);
     // Guest bookings only: the backend returns a one-time token that must accompany the confirmation.
+    const [cancelUntil, setCancelUntil] = useState(isResuming ? (savedDraft.cancelUntil || null) : null);
     const [guestToken, setGuestToken] = useState(isResuming ? (savedDraft.guestToken || null) : null);
     
     const [isProcessing, setIsProcessing] = useState(false);
@@ -147,10 +149,12 @@ const BookingConfirmation = () => {
                 const bId = res.data.bookingId;
                 setDraftBookingId(bId);
                 setGuestToken(res.data.guestToken || null);
+                setCancelUntil(res.data.data?.cancel_until || null);
 
                 localStorage.setItem('incompleteBooking', JSON.stringify({
                     bookingId: bId,
                     guestToken: res.data.guestToken || null,
+                    cancelUntil: res.data.data?.cancel_until || null,
                     details: bookingDetails
                 }));
 
@@ -437,6 +441,14 @@ const BookingConfirmation = () => {
                                         <div><strong>Arrival Time:</strong> {guestDetails.arrivalTime || 'Not specified'}</div>
                                         <div><strong>Payment Method:</strong> {paymentMethod === 'card' ? 'Online via Stripe' : 'Pay at Property'}</div>
                                     </div>
+                                    {cancelUntil && (
+                                        <div style={{ marginTop: '15px', fontSize: '0.95rem', color: '#475569' }}>
+                                            <strong>Cancellation:</strong>{' '}
+                                            {new Date(cancelUntil) > new Date()
+                                                ? `Free until ${formatDeadline(cancelUntil)}${user ? '' : '. Contact the hotel to cancel'}`
+                                                : "This stay starts too soon to be cancelled online once it's confirmed"}.
+                                        </div>
+                                    )}
                                     {guestDetails.specialRequests && (
                                         <div style={{ marginTop: '15px', fontSize: '0.95rem', color: '#475569' }}>
                                             <strong>Special Requests:</strong> {guestDetails.specialRequests}
