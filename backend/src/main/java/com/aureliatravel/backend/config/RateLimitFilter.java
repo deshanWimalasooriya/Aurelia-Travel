@@ -58,7 +58,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
     public RateLimitFilter(@Value("${aurelia.rate-limit.trusted-proxy-hops:1}") int trustedProxyHops) {
         this.trustedProxyHops = Math.max(0, trustedProxyHops);
         this.rules = List.of(
-                new Rule("auth", r -> path(r).startsWith("/api/auth/"),
+                // The session check (GET /me) runs on every page load and guesses nothing; counting it
+                // let ordinary browsing use up the budget and block logins for a whole network.
+                new Rule("auth", r -> path(r).startsWith("/api/auth/") && !path(r).equals("/api/auth/me"),
                         40, Duration.ofMinutes(1), "Too many authentication requests. Please retry shortly."),
                 // NS-13: booking creation holds inventory, so it gets a much tighter budget than search.
                 new Rule("booking", r -> isPost(r) && path(r).startsWith("/api/bookings"),

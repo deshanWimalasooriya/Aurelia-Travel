@@ -73,6 +73,23 @@ class RateLimitSecurityTest {
     }
 
     @Test
+    void sessionChecksDoNotUseUpTheLoginBudget() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(0);
+        for (int i = 0; i < 200; i++) {
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(request("GET", "/api/auth/me", "203.0.113.9", null), res, mock(FilterChain.class));
+            assertNotEquals(429, res.getStatus());
+        }
+        int allowed = 0;
+        for (int i = 0; i < 60; i++) {
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            filter.doFilter(request("POST", "/api/auth/login", "203.0.113.9", null), res, mock(FilterChain.class));
+            if (res.getStatus() != 429) allowed++;
+        }
+        assertTrue(allowed >= 40 && allowed < 60, "login attempts are still limited, got " + allowed);
+    }
+
+    @Test
     void bucketCachesAreBounded() {
         RateLimitFilter filter = new RateLimitFilter(0);
         filter.rules().forEach(rule -> assertEquals(RateLimitFilter.MAX_TRACKED_CLIENTS,
