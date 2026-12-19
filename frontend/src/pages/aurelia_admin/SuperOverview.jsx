@@ -11,6 +11,7 @@ const SuperOverview = () => {
     const [stats, setStats] = useState([]);
     const [chartData, setChartData] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
     
     // Get real-time notifications from Context
     const { notifications } = useNotifications();
@@ -40,6 +41,7 @@ const SuperOverview = () => {
                 console.error("Dashboard Error:", err);
                 setStats([]);
                 setChartData([]);
+                setFailed(true);
             } finally {
                 setLoading(false);
             }
@@ -77,6 +79,8 @@ const SuperOverview = () => {
                 </div>
             </div>
             
+            {failed && <p role="alert" style={{ color: '#b91c1c' }}>We couldn&apos;t load the latest figures. Refresh the page to try again.</p>}
+
             <div className="sa-overview-grid">
                 {/* LEFT COLUMN: Stats & Charts */}
                 <div className="sa-main-column" style={{ minWidth: 0 }}>

@@ -49,64 +49,6 @@ const CATEGORY_BADGE_COLORS = {
   Beach: 'bg-cyan-50 text-cyan-700 border-cyan-200'
 };
 
-// Fallback sample dataset displayed only if backend DB hasn't been seeded/connected yet
-const SAMPLE_FALLBACK_LOCATIONS = [
-  {
-    id: 1, name: 'Galle Dutch Fort & Ramparts', city: 'Galle', province: 'Southern', district: 'Galle',
-    category: 'History', latitude: 6.0267, longitude: 80.2168, estimated_duration_mins: 150, entry_fee_usd: 0,
-    rating: 4.9, vibe_tags: ['Culture', 'Chill', 'Romantic'], ideal_partners: ['Solo', 'Couple', 'Friends', 'Family'],
-    budget_tier: 'budget', requires_own_vehicle: false, road_accessibility: 'easy', best_time_of_day: 'sunset',
-    crowd_level: 'high', popularity_score: 9.8,
-    image_url: 'https://images.unsplash.com/photo-1588598198321-9735fd52455b?auto=format&fit=crop&w=600&q=80',
-    description: 'UNESCO cobblestone fortress peninsula dotted with artisan cafes and ocean ramparts.'
-  },
-  {
-    id: 2, name: 'Nine Arches Bridge, Ella', city: 'Ella', province: 'Uva', district: 'Badulla',
-    category: 'Culture', latitude: 6.8768, longitude: 81.0608, estimated_duration_mins: 90, entry_fee_usd: 0,
-    rating: 4.9, vibe_tags: ['Calm', 'Nature', 'Romantic'], ideal_partners: ['Solo', 'Couple', 'Friends', 'Family'],
-    budget_tier: 'budget', requires_own_vehicle: false, road_accessibility: 'easy', best_time_of_day: 'morning',
-    crowd_level: 'high', popularity_score: 9.8,
-    image_url: 'https://images.unsplash.com/photo-1589182373726-e4f658ab50f0?auto=format&fit=crop&w=600&q=80',
-    description: 'Dramatic colonial-era stone viaduct spanning lush hill-country tea ravines.'
-  },
-  {
-    id: 3, name: 'Sigiriya Lion Rock Fortress', city: 'Sigiriya', province: 'Central', district: 'Matale',
-    category: 'History', latitude: 7.9570, longitude: 80.7603, estimated_duration_mins: 180, entry_fee_usd: 30,
-    rating: 5.0, vibe_tags: ['Adventure', 'Culture'], ideal_partners: ['Solo', 'Couple', 'Friends', 'Family'],
-    budget_tier: 'luxury', requires_own_vehicle: true, road_accessibility: 'easy', best_time_of_day: 'morning',
-    crowd_level: 'high', popularity_score: 9.9,
-    image_url: 'https://images.unsplash.com/photo-1588598198321-9735fd52455b?auto=format&fit=crop&w=600&q=80',
-    description: '5th-century sky citadel rising dramatically above Central Province forests.'
-  },
-  {
-    id: 4, name: 'Nallur Kandaswamy Kovil', city: 'Jaffna', province: 'Northern', district: 'Jaffna',
-    category: 'Culture', latitude: 9.6745, longitude: 80.0294, estimated_duration_mins: 90, entry_fee_usd: 0,
-    rating: 4.9, vibe_tags: ['Culture', 'Calm'], ideal_partners: ['Solo', 'Couple', 'Family'],
-    budget_tier: 'budget', requires_own_vehicle: false, road_accessibility: 'easy', best_time_of_day: 'morning',
-    crowd_level: 'medium', popularity_score: 9.0,
-    image_url: 'https://images.unsplash.com/photo-1546708973-b339540b5162?auto=format&fit=crop&w=600&q=80',
-    description: 'Grand golden-gopuram Hindu temple centerpiece of Northern Sri Lankan heritage.'
-  },
-  {
-    id: 5, name: 'Pigeon Island Marine Park', city: 'Trincomalee', province: 'Eastern', district: 'Trincomalee',
-    category: 'Nature', latitude: 8.7214, longitude: 81.2039, estimated_duration_mins: 180, entry_fee_usd: 25,
-    rating: 4.8, vibe_tags: ['Beach', 'Adventure', 'Nature'], ideal_partners: ['Couple', 'Friends', 'Family'],
-    budget_tier: 'mid', requires_own_vehicle: false, road_accessibility: 'easy', best_time_of_day: 'morning',
-    crowd_level: 'medium', popularity_score: 9.1,
-    image_url: 'https://images.unsplash.com/photo-1544551763-46a013bb70d5?auto=format&fit=crop&w=600&q=80',
-    description: 'Coral reef island off Nilaveli Beach teeming with marine biodiversity.'
-  },
-  {
-    id: 6, name: 'Sinharaja Rainforest UNESCO Reserve', city: 'Ratnapura', province: 'Sabaragamuwa', district: 'Ratnapura',
-    category: 'Nature', latitude: 6.4055, longitude: 80.4192, estimated_duration_mins: 240, entry_fee_usd: 15,
-    rating: 4.9, vibe_tags: ['Nature', 'Adventure', 'Calm'], ideal_partners: ['Solo', 'Couple', 'Friends'],
-    budget_tier: 'mid', requires_own_vehicle: true, road_accessibility: 'offroad', best_time_of_day: 'morning',
-    crowd_level: 'low', popularity_score: 9.1,
-    image_url: 'https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?auto=format&fit=crop&w=600&q=80',
-    description: 'Primary tropical rainforest reserve brimming with endemic birds and waterfalls.'
-  }
-];
-
 function createAdminPinIcon(isSelected = false, category = 'Nature') {
   const colorMap = {
     Nature: '#10b981',
@@ -224,7 +166,7 @@ export default function SuperLocations() {
   const [locations, setLocations] = useState([]);
   const [stats, setStats] = useState({ totalActive: 0, filteredCount: 0 });
   const [loading, setLoading] = useState(true);
-  const [usingFallback, setUsingFallback] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   // Filters
   const [selectedProvince, setSelectedProvince] = useState('All Provinces');
@@ -275,29 +217,15 @@ export default function SuperLocations() {
       if (res.data && res.data.success) {
         setLocations(res.data.data || []);
         setStats(res.data.stats || { totalActive: res.data.data?.length || 0, filteredCount: res.data.data?.length || 0 });
-        setUsingFallback(false);
+        setLoadFailed(false);
       } else {
         throw new Error('Unexpected response');
       }
     } catch (err) {
-      console.warn('Admin Locations API unreachable, filtering local sample dataset:', err.message);
-      const filteredLocal = SAMPLE_FALLBACK_LOCATIONS.filter(item => {
-        if (selectedProvince !== 'All Provinces' && item.province !== selectedProvince) return false;
-        if (selectedDistrict !== 'All Districts' && item.district !== selectedDistrict) return false;
-        if (selectedCategory !== 'All Categories' && item.category !== selectedCategory) return false;
-        if (searchQuery.trim()) {
-          const q = searchQuery.trim().toLowerCase();
-          return (
-            item.name.toLowerCase().includes(q) ||
-            item.city.toLowerCase().includes(q) ||
-            item.district.toLowerCase().includes(q)
-          );
-        }
-        return true;
-      });
-      setLocations(filteredLocal);
-      setStats({ totalActive: SAMPLE_FALLBACK_LOCATIONS.length, filteredCount: filteredLocal.length });
-      setUsingFallback(true);
+      console.error('Locations could not be loaded:', err);
+      setLocations([]);
+      setStats({ totalActive: 0, filteredCount: 0 });
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -383,9 +311,7 @@ export default function SuperLocations() {
       if (selectedLocation?.id === loc.id) setSelectedLocation(null);
       fetchLocations();
     } catch (err) {
-      setLocations(prev => prev.filter(item => item.id !== loc.id));
-      if (selectedLocation?.id === loc.id) setSelectedLocation(null);
-      notify(`Removed ${loc.name} from view`);
+      notify(err.response?.data?.message || `${loc.name} could not be removed. Please try again.`, 'error');
     }
   };
 
@@ -427,23 +353,13 @@ export default function SuperLocations() {
       setModalOpen(false);
       fetchLocations();
     } catch (err) {
-      if (usingFallback) {
-        if (editingId) {
-          setLocations(prev => prev.map(l => (l.id === editingId ? { ...l, ...payload } : l)));
-        } else {
-          setLocations(prev => [{ id: Date.now(), ...payload }, ...prev]);
-        }
-        setModalOpen(false);
-        notify('Saved to local preview (connect MySQL backend to persist)');
-      } else {
-        setFormError(err.response?.data?.message || 'Failed to save location.');
-      }
+      setFormError(err.response?.data?.message || 'Failed to save location.');
     } finally {
       setSaving(false);
     }
   };
 
-  // Export CSV (via backend endpoint or local fallback CSV generation)
+  // Export CSV
   const handleExportCSV = async () => {
     try {
       const res = await api.get('/admin/locations/export', {
@@ -465,22 +381,8 @@ export default function SuperLocations() {
       URL.revokeObjectURL(url);
       notify('Exported ML dataset CSV!');
     } catch (err) {
-      // Client-side fallback CSV export
-      const headers = ['id', 'name', 'province', 'district', 'category', 'latitude', 'longitude', 'estimated_duration_mins', 'entry_fee_usd', 'vibe_tags', 'budget_tier', 'requires_own_vehicle', 'popularity_score'];
-      const lines = [
-        headers.join(','),
-        ...locations.map(r => headers.map(h => JSON.stringify(Array.isArray(r[h]) ? r[h].join('|') : (r[h] ?? ''))).join(','))
-      ];
-      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'srilanka_ml_locations.csv';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-      notify('Exported filtered locations CSV!');
+      console.error('Export failed:', err);
+      notify('The export failed. Please try again.', 'error');
     }
   };
 
@@ -505,9 +407,10 @@ export default function SuperLocations() {
             initial={{ opacity: 0, y: -12 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
-            className="fixed top-6 right-6 z-[3000] px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-xl flex items-center gap-2"
+            role="status"
+            className={`fixed top-6 right-6 z-[3000] px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-xl flex items-center gap-2 ${toast.type === 'error' ? 'bg-red-600' : 'bg-emerald-600'}`}
           >
-            <CheckCircle2 size={15} />
+            {toast.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
             <span>{toast.msg}</span>
           </motion.div>
         )}
@@ -529,9 +432,10 @@ export default function SuperLocations() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {usingFallback && (
-              <span className="px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-700 text-xs font-semibold">
-                Preview Mode (Run Knex Migration &amp; Seed for MySQL)
+            {loadFailed && (
+              <span role="alert" className="px-3 py-1.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">
+                Locations couldn&apos;t be loaded.{' '}
+                <button type="button" onClick={fetchLocations} className="underline cursor-pointer">Try again</button>
               </span>
             )}
             <button

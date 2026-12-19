@@ -21,7 +21,6 @@ import SharedTripPage from './pages/SharedTripPage'
 import AboutPage from './pages/About'
 import ContactPage from './pages/Contact'
 import HotelPage from './pages/HotelPage'
-import AdminDashboard from './pages/AdminDashboard' 
 import HotelSearch from './pages/HotelSearch'
 import HotelShowcase from './pages/HotelShowcase'
 import NotificationsPage from './pages/NotificationsPage'
@@ -125,8 +124,8 @@ const AppRoutes = () => {
             <Route path="/profile/safety" element={<SafetyCenter />} />
             <Route path="/profile/disputes" element={<DisputeResolution />} />
 
-            {/* Old Legacy Admin Route */}
-            <Route path="/adminDashboard" element={isAdmin ? <AdminDashboard /> : <Navigate to="/" />} />
+            {/* Old address of the admin area */}
+            <Route path="/adminDashboard" element={<Navigate to="/superAdmin" replace />} />
           </Routes>
         </Layout>
       } />

@@ -4,46 +4,53 @@ import { Save, Shield, Percent, Mail, MapPin, Phone, Share2 } from 'lucide-react
 import './styles/super-settings.css';
 
 const SuperSettings = () => {
-    // Added the new fields to the initial state
-    const [config, setConfig] = useState({ 
-        commission_rate: 5.0, 
-        support_email: '', 
-        maintenance_mode: false,
-        office_address: '',
-        contact_phone: '',
-        facebook_url: '',
-        twitter_url: '',
-        instagram_url: ''
-    });
+    // Null until the saved settings have loaded: saving a form of defaults would overwrite them.
+    const [config, setConfig] = useState(null);
+    const [loadFailed, setLoadFailed] = useState(false);
     const [loading, setLoading] = useState(false);
-    const [msg, setMsg] = useState('');
+    const [msg, setMsg] = useState({ text: '', error: false });
 
-    useEffect(() => {
-        const loadSettings = async () => {
-            try {
-                const data = await platformService.getSettings();
-                // Merge DB data with defaults so inputs don't break if null
-                if (data) setConfig(prev => ({ ...prev, ...data }));
-            } catch (err) { console.error(err); }
-        };
-        loadSettings();
-    }, []);
+    const loadSettings = async () => {
+        setLoadFailed(false);
+        try {
+            const res = await platformService.getSettings();
+            if (!res?.data) throw new Error('No settings in the response');
+            setConfig(res.data);
+        } catch (err) {
+            console.error('Settings could not be loaded:', err);
+            setLoadFailed(true);
+        }
+    };
+
+    useEffect(() => { loadSettings(); }, []);
 
     const handleSave = async (e) => {
         e.preventDefault();
         setLoading(true);
         try {
-            await platformService.updateSettings(config);
-            setMsg('Settings updated successfully!');
-            setTimeout(() => setMsg(''), 3000);
+            const res = await platformService.updateSettings(config);
+            setConfig(res.data);
+            setMsg({ text: 'Settings updated successfully!', error: false });
         } catch (err) {
-            setMsg('Error saving settings.');
+            setMsg({ text: err.response?.data?.message || 'Error saving settings.', error: true });
         } finally {
             setLoading(false);
         }
     };
 
-    console.log(config)
+    if (!config) {
+        return (
+            <div className="sa-settings-container">
+                <h1 className="sa-page-title">Platform Configuration</h1>
+                {loadFailed ? (
+                    <div role="alert">
+                        <p className="sa-msg-error">We couldn&apos;t load the saved settings.</p>
+                        <button type="button" className="sa-btn-save" onClick={loadSettings}>Try again</button>
+                    </div>
+                ) : <p className="sa-page-subtitle">Loading settings...</p>}
+            </div>
+        );
+    }
 
     return (
         <div className="sa-settings-container">
@@ -61,7 +68,7 @@ const SuperSettings = () => {
                     <div className="sa-setting-content">
                         <label className="sa-label">Platform Commission (%)</label>
                         <input 
-                            type="number" step="0.1" 
+                            type="number" step="0.01" min="0" max="100" required
                             className="sa-input sa-input-sm"
                             value={config.commission_rate}
                             onChange={e => setConfig({...config, commission_rate: e.target.value})}
@@ -180,7 +187,7 @@ const SuperSettings = () => {
                     <button type="submit" disabled={loading} className="sa-btn-save">
                         <Save size={18}/> {loading ? 'Saving...' : 'Save Configuration'}
                     </button>
-                    {msg && <p className={msg.includes('Error') ? 'sa-msg-error' : 'sa-msg-success'}>{msg}</p>}
+                    {msg.text && <p role="status" className={msg.error ? 'sa-msg-error' : 'sa-msg-success'}>{msg.text}</p>}
                 </div>
             </form>
         </div>

@@ -2,12 +2,13 @@ package com.aureliatravel.backend.controller;
 
 import com.aureliatravel.backend.entity.ContactMessage;
 import com.aureliatravel.backend.repository.ContactMessageRepository;
-import com.aureliatravel.backend.repository.HotelRepository;
 import com.aureliatravel.backend.repository.ReviewRepository;
-import com.aureliatravel.backend.repository.UserRepository;
 import com.aureliatravel.backend.service.AuthService;
 import com.aureliatravel.backend.service.GovernanceService;
+import com.aureliatravel.backend.service.PlatformStatsService;
+import com.aureliatravel.backend.security.AuthUserPrincipal;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -17,34 +18,33 @@ import java.util.*;
 public class PlatformController {
 
     private final GovernanceService governanceService;
-    private final UserRepository userRepository;
-    private final HotelRepository hotelRepository;
+    private final PlatformStatsService platformStatsService;
     private final ContactMessageRepository contactRepository;
     private final ReviewRepository reviewRepository;
     private final AuthService authService;
 
     public PlatformController(
             GovernanceService governanceService,
-            UserRepository userRepository,
-            HotelRepository hotelRepository,
+            PlatformStatsService platformStatsService,
             ContactMessageRepository contactRepository,
             ReviewRepository reviewRepository,
             AuthService authService
     ) {
         this.governanceService = governanceService;
-        this.userRepository = userRepository;
-        this.hotelRepository = hotelRepository;
+        this.platformStatsService = platformStatsService;
         this.contactRepository = contactRepository;
         this.reviewRepository = reviewRepository;
         this.authService = authService;
     }
 
     @GetMapping({"/settings", "/public", "/settings/public"})
-    public Map<String, Object> getSettings() {
+    public Map<String, Object> getSettings(@AuthenticationPrincipal AuthUserPrincipal principal) {
         var ps = governanceService.getPlatformSettings();
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("id", ps.getId());
-        payload.put("commission_rate", ps.getCommissionRate());
+        if (principal != null && principal.isAdmin()) {
+            payload.put("commission_rate", ps.getCommissionRate()); // Business terms, not for visitors.
+        }
         payload.put("support_email", ps.getSupportEmail());
         payload.put("maintenance_mode", ps.getMaintenanceMode());
         payload.put("office_address", ps.getOfficeAddress());
@@ -60,15 +60,7 @@ public class PlatformController {
 
     @GetMapping("/stats/public")
     public Map<String, Object> getPublicStats() {
-        long usersCount = userRepository.count();
-        long hotelsCount = hotelRepository.count();
-        return Map.of(
-                "success", true,
-                "data", Map.of(
-                        "users", Math.max(usersCount, 120L),
-                        "hotels", hotelsCount
-                )
-        );
+        return Map.of("success", true, "data", Map.of("hotels", platformStatsService.publicHotelCount()));
     }
 
     @PutMapping("/settings")

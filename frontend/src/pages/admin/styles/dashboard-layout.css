@@ -31,8 +31,10 @@
 
 .sidebar-header {
   padding: 32px 24px;
+  margin-bottom: 30px;
   display: flex;
   align-items: center;
+  gap: 10px;
 }
 
 .brand-logo {
@@ -201,3 +203,18 @@
   color: var(--text-secondary);
 }
 .btn-icon:hover { background: #e2e8f0; color: var(--color-dark); }
+
+/* Search boxes on the hotels, rooms, bookings and customers pages */
+.search-bar {
+  background: #f1f5f9;
+  padding: 6px 12px;
+  border-radius: 20px;
+  display: flex;
+  gap: 8px;
+}
+
+.search-bar input {
+  border: none;
+  background: none;
+  outline: none;
+}

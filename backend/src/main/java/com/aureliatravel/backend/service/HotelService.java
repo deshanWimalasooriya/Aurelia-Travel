@@ -79,6 +79,14 @@ public class HotelService {
                 .toList();
     }
 
+    /** Summaries of these hotels in the given order, without any that aren't public (any more). */
+    public List<Map<String, Object>> publicSummaries(List<Long> hotelIds) {
+        Map<Long, Hotel> byId = hotelRepository.findAllById(hotelIds).stream()
+                .filter(HotelService::isPubliclyVisible)
+                .collect(Collectors.toMap(Hotel::getId, h -> h));
+        return hotelIds.stream().map(byId::get).filter(Objects::nonNull).map(this::toHotelSummary).toList();
+    }
+
     public static final Set<String> HOTEL_STATUSES = Set.of("pending", "approved", "rejected");
 
     /**
@@ -336,7 +344,6 @@ public class HotelService {
 
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", h.getId());
-        map.put("manager_id", h.getManagerId());
         map.put("name", h.getName());
         map.put("city", h.getCity());
         map.put("district", h.getDistrict());
@@ -366,7 +373,6 @@ public class HotelService {
         map.put("amenities", amenities);
         map.put("status", h.getStatus());
         map.put("is_active", h.getIsActive());
-        map.put("commission_rate", h.getCommissionRate());
         return map;
     }
 
