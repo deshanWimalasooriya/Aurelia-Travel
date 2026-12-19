@@ -59,8 +59,27 @@ public class Room {
     @Column(name = "bathroom_amenities", columnDefinition = "jsonb")
     private List<String> bathroomAmenities = new ArrayList<>();
 
+    @Column(name = "max_children", nullable = false)
+    private Integer maxChildren = 0;
+
+    @Column(name = "view_type", length = 80)
+    private String viewType;
+
+    @Column(name = "has_breakfast", nullable = false)
+    private Boolean hasBreakfast = false;
+
+    @Column(name = "is_refundable", nullable = false)
+    private Boolean isRefundable = true;
+
+    @Column(name = "smoking_allowed", nullable = false)
+    private Boolean smokingAllowed = false;
+
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
+
+    /** Set when a manager deletes the room; the row stays because bookings refer to it. */
+    @Column(name = "deleted_at")
+    private Instant deletedAt;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
@@ -98,4 +117,17 @@ public class Room {
     public void setBathroomAmenities(List<String> bathroomAmenities) { this.bathroomAmenities = bathroomAmenities; }
     public Boolean getIsActive() { return isActive; }
     public void setIsActive(Boolean active) { isActive = active; }
+    public Integer getMaxChildren() { return maxChildren; }
+    public void setMaxChildren(Integer maxChildren) { this.maxChildren = maxChildren; }
+    public String getViewType() { return viewType; }
+    public void setViewType(String viewType) { this.viewType = viewType; }
+    public Boolean getHasBreakfast() { return hasBreakfast; }
+    public void setHasBreakfast(Boolean hasBreakfast) { this.hasBreakfast = hasBreakfast; }
+    public Boolean getIsRefundable() { return isRefundable; }
+    public void setIsRefundable(Boolean refundable) { isRefundable = refundable; }
+    public Boolean getSmokingAllowed() { return smokingAllowed; }
+    public void setSmokingAllowed(Boolean smokingAllowed) { this.smokingAllowed = smokingAllowed; }
+    public Instant getDeletedAt() { return deletedAt; }
+    public void setDeletedAt(Instant deletedAt) { this.deletedAt = deletedAt; }
+    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

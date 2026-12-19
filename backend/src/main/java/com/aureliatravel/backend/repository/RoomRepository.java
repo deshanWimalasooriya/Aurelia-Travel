@@ -10,6 +10,7 @@ import java.util.List;
 
 public interface RoomRepository extends JpaRepository<Room, Long> {
     List<Room> findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(Long hotelId);
+    List<Room> findByHotelIdInAndDeletedAtIsNullOrderByCreatedAtDesc(List<Long> hotelIds);
     List<Room> findByHotelIdInAndPricePerNightLessThanEqual(List<Long> hotelIds, BigDecimal maxPrice);
 
     @Query(value = "SELECT image_url FROM room_images WHERE room_id = :roomId ORDER BY is_primary DESC, id ASC", nativeQuery = true)

@@ -132,7 +132,7 @@ public class HotelService {
         return Map.of("success", true, "data", toHotelSummary(hotel));
     }
 
-    private Map<String, Object> toRoomMap(Room r) {
+    Map<String, Object> toRoomMap(Room r) {
         List<String> imgUrls = roomRepository.findImageUrlsByRoomId(r.getId());
         if (imgUrls.isEmpty()) {
             imgUrls = List.of("https://images.unsplash.com/photo-1611892440504-42a792e24d32?auto=format&fit=crop&w=1000&q=80");
@@ -159,6 +159,13 @@ public class HotelService {
         map.put("custom_features", r.getCustomFeatures());
         map.put("room_amenities", r.getRoomAmenities());
         map.put("bathroom_amenities", r.getBathroomAmenities());
+        int children = r.getMaxChildren() != null ? r.getMaxChildren() : 0;
+        map.put("max_children", children);
+        map.put("max_adults", Math.max(1, (r.getMaxGuests() != null ? r.getMaxGuests() : 2) - children));
+        map.put("view_type", r.getViewType());
+        map.put("has_breakfast", r.getHasBreakfast());
+        map.put("is_refundable", r.getIsRefundable());
+        map.put("smoking_allowed", r.getSmokingAllowed());
         map.put("is_active", r.getIsActive());
         map.put("isActive", r.getIsActive());
         map.put("main_image", imgUrls.get(0));
@@ -185,7 +192,7 @@ public class HotelService {
         hotel = hotelRepository.save(hotel);
 
         if (req.get("images") instanceof List<?> imgs) {
-            saveImages(hotel.getId(), readImageUrls(imgs, Set.of()));
+            saveImages(hotel.getId(), imageUrlPolicy.readPhotoList(imgs, Set.of(), "Hotel image"));
         }
         return Map.of("success", true, "data", toHotelSummary(hotel), "id", hotel.getId());
     }
@@ -204,40 +211,11 @@ public class HotelService {
             Set<String> alreadyStored = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(id).stream()
                     .map(HotelImage::getImageUrl)
                     .collect(Collectors.toSet());
-            List<String> urls = readImageUrls(imgs, alreadyStored);
+            List<String> urls = imageUrlPolicy.readPhotoList(imgs, alreadyStored, "Hotel image");
             hotelImageRepository.deleteByHotelId(id);
             saveImages(id, urls);
         }
         return Map.of("success", true, "data", toHotelSummary(hotel));
-    }
-
-    /**
-     * Reads photo URLs from a request, cover photo first. New URLs must pass the image host rules
-     * (NS-28); URLs this hotel already has are kept so an old photo doesn't block an unrelated edit.
-     */
-    private List<String> readImageUrls(List<?> images, Set<String> alreadyStored) {
-        LinkedHashSet<String> covers = new LinkedHashSet<>();
-        LinkedHashSet<String> others = new LinkedHashSet<>();
-        for (Object image : images) {
-            Object raw = image;
-            boolean cover = false;
-            if (image instanceof Map<?, ?> m) {
-                raw = m.get("image_url") != null ? m.get("image_url") : m.get("url");
-                cover = Boolean.TRUE.equals(m.get("isPrimary")) || Boolean.TRUE.equals(m.get("is_primary"));
-            }
-            String url = raw == null ? null : String.valueOf(raw).trim();
-            if (url == null || !alreadyStored.contains(url)) {
-                url = imageUrlPolicy.requireAllowed(url, "Hotel image");
-            }
-            if (url != null) {
-                (cover ? covers : others).add(url);
-            }
-        }
-        covers.addAll(others);
-        if (covers.size() > MAX_HOTEL_IMAGES) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A hotel can have at most " + MAX_HOTEL_IMAGES + " images");
-        }
-        return List.copyOf(covers);
     }
 
     private void saveImages(Long hotelId, List<String> urls) {
@@ -262,55 +240,7 @@ public class HotelService {
         hotelRepository.save(hotel);
     }
 
-    static final BigDecimal MAX_ROOM_PRICE = new BigDecimal("1000000");
     static final int MAX_DESCRIPTION_LENGTH = 5000;
-    static final int MAX_HOTEL_IMAGES = 30;
-
-    /**
-     * Adds a room to a hotel the caller manages (NS-04). Numbers are range-checked and the
-     * description is reduced to a small set of formatting tags, so it can't carry script (NS-05).
-     */
-    @Transactional
-    public Room createRoom(Long hotelId, Map<String, Object> req, AuthUserPrincipal principal) {
-        Hotel hotel = hotelRepository.findById(hotelId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Hotel not found"));
-        if (!canManage(hotel, principal)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Not owner of hotel");
-        }
-
-        BigDecimal price = parseDecimal(req.getOrDefault("price_per_night", "95.00"), "price_per_night");
-        if (price.signum() <= 0 || price.compareTo(MAX_ROOM_PRICE) > 0) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "price_per_night must be between 0 and 1,000,000");
-        }
-        int maxGuests = parseIntInRange(req.getOrDefault("max_guests", 2), "max_guests", 1, 50);
-        int quantity = parseIntInRange(req.getOrDefault("total_quantity", 5), "total_quantity", 1, 500);
-        String name = String.valueOf(req.getOrDefault("name", "Deluxe Suite")).trim();
-        if (name.isBlank() || name.length() > 150) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "name must be 1-150 characters");
-        }
-
-        Room room = new Room();
-        room.setHotelId(hotel.getId());
-        room.setName(name);
-        room.setRoomType(truncate(String.valueOf(req.getOrDefault("room_type", "Deluxe")), 80));
-        room.setDescription(sanitizeRichText(req.get("description")));
-        room.setPricePerNight(price);
-        room.setMaxGuests(maxGuests);
-        room.setTotalQuantity(quantity);
-        room = roomRepository.save(room);
-
-        LocalDate today = LocalDate.now();
-        List<RoomAvailability> calendar = new ArrayList<>();
-        for (int i = 0; i < 60; i++) {
-            RoomAvailability slot = new RoomAvailability();
-            slot.setRoomId(room.getId());
-            slot.setAvailableDate(today.plusDays(i));
-            slot.setAvailableQuantity(room.getTotalQuantity());
-            calendar.add(slot);
-        }
-        availabilityRepository.saveAll(calendar);
-        return room;
-    }
 
     public Object listAmenities(boolean grouped) {
         List<Amenity> all = amenityRepository.findAll();
@@ -389,31 +319,6 @@ public class HotelService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
         }
         return Jsoup.clean(text, Safelist.basic());
-    }
-
-    private static BigDecimal parseDecimal(Object raw, String field) {
-        try {
-            return new BigDecimal(String.valueOf(raw).trim());
-        } catch (NumberFormatException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid number for " + field);
-        }
-    }
-
-    private static int parseIntInRange(Object raw, String field, int min, int max) {
-        int value;
-        try {
-            value = Integer.parseInt(String.valueOf(raw).trim());
-        } catch (NumberFormatException ex) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid integer for " + field);
-        }
-        if (value < min || value > max) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, field + " must be between " + min + " and " + max);
-        }
-        return value;
-    }
-
-    private static String truncate(String value, int max) {
-        return value == null || value.length() <= max ? value : value.substring(0, max);
     }
 
     private void applyHotelFields(Hotel h, Map<String, Object> req) {
