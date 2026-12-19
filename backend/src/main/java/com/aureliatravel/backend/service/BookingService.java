@@ -57,6 +57,8 @@ public class BookingService {
             "cancelled", Set.of(),
             "expired", Set.of()
     );
+    /** Bookings that make someone a guest; unconfirmed, cancelled and expired ones don't. */
+    private static final Set<String> GUEST_BOOKINGS = Set.of("confirmed", "completed");
     /** Statuses whose rooms are still subtracted from room_availability. */
     private static final Set<String> HOLDS_INVENTORY = Set.of("pending", "confirmed");
     private static final char[] REFERENCE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
@@ -308,6 +310,60 @@ public class BookingService {
                         roomRepository.findById(b.getRoomId()).orElse(null)
                 ))
                 .toList();
+    }
+
+    /**
+     * Guests of the caller's own hotels, biggest total first. Built only from the details given in
+     * those bookings: a manager doesn't get the traveller's account data or stays at other hotels.
+     */
+    public List<Map<String, Object>> managerGuests(AuthUserPrincipal principal) {
+        List<Long> hotelIds = hotelRepository.findByManagerIdOrderByCreatedAtDesc(principal.getId()).stream()
+                .map(Hotel::getId)
+                .toList();
+        if (hotelIds.isEmpty()) {
+            return List.of();
+        }
+        // Newest booking first, so the first one of each guest has their latest contact details.
+        Map<String, List<Booking>> byGuest = new LinkedHashMap<>();
+        for (Booking b : bookingRepository.findByHotelIdInOrderByCreatedAtDesc(hotelIds)) {
+            if (b.getStatus() != null && GUEST_BOOKINGS.contains(b.getStatus().toLowerCase(Locale.ROOT))) {
+                byGuest.computeIfAbsent(guestKey(b), k -> new ArrayList<>()).add(b);
+            }
+        }
+        return byGuest.values().stream()
+                .map(BookingService::toGuestMap)
+                .sorted(Comparator.comparing((Map<String, Object> g) -> (BigDecimal) g.get("total_spent")).reversed())
+                .toList();
+    }
+
+    private static String guestKey(Booking b) {
+        if (b.getUserId() != null) {
+            return "user:" + b.getUserId();
+        }
+        return b.getGuestEmail() != null && !b.getGuestEmail().isBlank()
+                ? "email:" + b.getGuestEmail().trim().toLowerCase(Locale.ROOT)
+                : "booking:" + b.getId();
+    }
+
+    private static Map<String, Object> toGuestMap(List<Booking> bookings) {
+        Booking latest = bookings.get(0);
+        LocalDate today = LocalDate.now();
+        String name = ((latest.getGuestFirstName() == null ? "" : latest.getGuestFirstName()) + " "
+                + (latest.getGuestLastName() == null ? "" : latest.getGuestLastName())).trim();
+        Map<String, Object> guest = new LinkedHashMap<>();
+        guest.put("id", latest.getId());
+        guest.put("name", name.isEmpty() ? "Guest" : name);
+        guest.put("email", latest.getGuestEmail());
+        guest.put("phone", latest.getGuestPhone());
+        guest.put("country", latest.getGuestCountry());
+        guest.put("total_bookings", bookings.size());
+        guest.put("total_spent", bookings.stream().map(Booking::getTotalPrice).filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
+        guest.put("last_visit", bookings.stream().map(Booking::getCheckIn)
+                .filter(d -> !d.isAfter(today)).max(Comparator.naturalOrder()).orElse(null));
+        guest.put("next_visit", bookings.stream().map(Booking::getCheckIn)
+                .filter(d -> d.isAfter(today)).min(Comparator.naturalOrder()).orElse(null));
+        return guest;
     }
 
     public List<Map<String, Object>> hotelBookings(Long hotelId, AuthUserPrincipal principal) {
