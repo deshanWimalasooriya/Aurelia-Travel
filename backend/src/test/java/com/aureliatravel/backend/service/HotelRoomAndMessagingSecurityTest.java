@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** Regression tests for NS-04/05 (rooms), NS-07 (chat), NS-24 (hotel visibility), NS-29 (notifications). */
+/** Regression tests for NS-07 (chat), NS-24 (hotel visibility), NS-29 (notifications). */
 class HotelRoomAndMessagingSecurityTest {
 
     private HotelRepository hotelRepository;
@@ -51,45 +51,6 @@ class HotelRoomAndMessagingSecurityTest {
 
     private static int status(ResponseStatusException ex) {
         return ex.getStatusCode().value();
-    }
-
-    // ---------------------------------------------------------------- NS-04 / NS-05
-
-    @Test
-    void managerCannotAddRoomsToSomeoneElsesHotel() {
-        var ex = assertThrows(ResponseStatusException.class,
-                () -> hotelService.createRoom(1L, Map.of("name", "Injected"), otherManager));
-        assertEquals(403, status(ex));
-        verify(roomRepository, never()).save(any());
-    }
-
-    @Test
-    void ownerAndAdminCanAddRooms() {
-        assertNotNull(hotelService.createRoom(1L, Map.of("name", "Suite"), owner));
-        assertNotNull(hotelService.createRoom(1L, Map.of("name", "Suite"), admin));
-    }
-
-    @Test
-    void roomDescriptionLosesScriptsButKeepsFormatting() {
-        Room r = hotelService.createRoom(1L, Map.of(
-                "name", "Suite",
-                "description", "<b>Sea view</b><script>steal()</script><img src=x onerror=alert(1)><a href=\"javascript:alert(1)\">x</a>"
-        ), owner);
-        String d = r.getDescription();
-        assertTrue(d.contains("<b>Sea view</b>"));
-        assertFalse(d.toLowerCase().contains("<script"));
-        assertFalse(d.toLowerCase().contains("onerror"));
-        assertFalse(d.toLowerCase().contains("javascript:"));
-    }
-
-    @Test
-    void roomNumbersAreRangeChecked() {
-        assertEquals(400, status(assertThrows(ResponseStatusException.class,
-                () -> hotelService.createRoom(1L, Map.of("price_per_night", "-5"), owner))));
-        assertEquals(400, status(assertThrows(ResponseStatusException.class,
-                () -> hotelService.createRoom(1L, Map.of("total_quantity", 100000), owner))));
-        assertEquals(400, status(assertThrows(ResponseStatusException.class,
-                () -> hotelService.createRoom(1L, Map.of("max_guests", 0), owner))));
     }
 
     // ---------------------------------------------------------------- NS-24

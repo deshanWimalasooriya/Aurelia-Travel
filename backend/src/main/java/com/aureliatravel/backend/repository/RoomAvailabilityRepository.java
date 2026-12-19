@@ -31,5 +31,10 @@ public interface RoomAvailabilityRepository extends JpaRepository<RoomAvailabili
             @Param("checkOut") LocalDate checkOut
     );
 
+    /** Locks every remaining night of a room, so a stock change can't race with a booking. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT ra FROM RoomAvailability ra WHERE ra.roomId = :roomId AND ra.availableDate >= :from ORDER BY ra.availableDate ASC")
+    List<RoomAvailability> findAndLockFrom(@Param("roomId") Long roomId, @Param("from") LocalDate from);
+
     Optional<RoomAvailability> findByRoomIdAndAvailableDate(Long roomId, LocalDate availableDate);
 }

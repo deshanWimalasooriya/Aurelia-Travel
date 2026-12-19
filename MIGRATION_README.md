@@ -57,6 +57,7 @@ On startup, Flyway automatically executes:
 - `V11__enable_row_level_security.sql`
 - `V12__one_review_per_booking.sql`
 - `V13__profile_fields_and_private_trips.sql`
+- `V14__room_management_fields.sql`
 
 Verify health at `http://localhost:8080/actuator/health`.
 

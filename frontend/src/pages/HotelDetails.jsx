@@ -157,6 +157,8 @@ const HotelDetails = () => {
   };
 
   const currentRoomImages = viewingRoom ? getRoomImages(viewingRoom) : [];
+  // The API returns a list; an empty one must not show an empty "Special Feature" box.
+  const customFeatures = [].concat(viewingRoom?.custom_features ?? []).join(', ');
 
   // --- 4. HANDLE RESERVATION ---
   // Inside HotelDetails.js - Replace your existing handleReserve function
@@ -677,12 +679,12 @@ const handleReserve = () => {
                           </div>
 
                           {/* CATEGORY 4: Additional Info / Description */}
-                          {(viewingRoom.custom_features || viewingRoom.description) && (
+                          {(customFeatures || viewingRoom.description) && (
                               <div className="modal-section-group">
                                   <h4 className="modal-sub-title"><Info size={18}/> Additional Information</h4>
-                                  {viewingRoom.custom_features && (
+                                  {customFeatures && (
                                       <div className="custom-feature-alert" style={{marginTop: '10px'}}>
-                                          <strong>Special Feature:</strong> {viewingRoom.custom_features}
+                                          <strong>Special Feature:</strong> {customFeatures}
                                       </div>
                                   )}
                                   {viewingRoom.description && (

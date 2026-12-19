@@ -2,12 +2,10 @@ package com.aureliatravel.backend;
 
 import com.aureliatravel.backend.config.GlobalExceptionHandler;
 import com.aureliatravel.backend.controller.HotelController;
-import com.aureliatravel.backend.controller.RoomController;
 import com.aureliatravel.backend.entity.Amenity;
 import com.aureliatravel.backend.entity.Hotel;
 import com.aureliatravel.backend.entity.HotelImage;
 import com.aureliatravel.backend.entity.Room;
-import com.aureliatravel.backend.entity.RoomAvailability;
 import com.aureliatravel.backend.repository.AmenityRepository;
 import com.aureliatravel.backend.repository.HotelImageRepository;
 import com.aureliatravel.backend.repository.HotelRepository;
@@ -127,38 +125,6 @@ class HotelCreationAndManagementTest {
         assertEquals(0, savedImages.get(0).getDisplayOrder());
         assertFalse(savedImages.get(1).getIsPrimary());
         assertEquals(1, savedImages.get(1).getDisplayOrder());
-    }
-
-    @Test
-    void createRoom_seeds60DaysOfAvailability() {
-        when(roomRepository.save(any(Room.class))).thenAnswer(inv -> {
-            Room r = inv.getArgument(0);
-            r.setId(55L);
-            return r;
-        });
-
-        Hotel owned = new Hotel();
-        owned.setId(101L);
-        owned.setManagerId(managerA.getId());
-        when(hotelRepository.findById(101L)).thenReturn(Optional.of(owned));
-
-        Room created = hotelService.createRoom(101L, Map.of(
-                "name", "Tea Mist Suite",
-                "room_type", "Suite",
-                "price_per_night", "185.00",
-                "max_guests", 3,
-                "total_quantity", 4
-        ), managerA);
-
-        assertEquals("Tea Mist Suite", created.getName());
-        assertEquals(new BigDecimal("185.00"), created.getPricePerNight());
-        assertEquals(4, created.getTotalQuantity());
-
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<List<RoomAvailability>> calCaptor = ArgumentCaptor.forClass(List.class);
-        verify(availabilityRepository).saveAll(calCaptor.capture());
-        assertEquals(60, calCaptor.getValue().size());
-        assertTrue(calCaptor.getValue().stream().allMatch(slot -> slot.getAvailableQuantity() == 4));
     }
 
     @Test

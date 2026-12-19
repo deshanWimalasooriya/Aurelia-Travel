@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -7,7 +7,7 @@ import {
     CheckCircle2, MinusCircle, List, Clock, Ban, ShieldAlert, FileText
 } from 'lucide-react';
 import api from '../services/api';
-import { uploadImages } from '../services/uploadImages';
+import { uploadImages, errorMessage } from '../services/uploadImages';
 import { useUser } from '../context/userContext';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -70,6 +70,8 @@ export default function PropertyOnboarding() {
     const { refreshUser } = useUser();
     const [currentStep, setCurrentStep] = useState(1);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // What an earlier failed launch already saved, so trying again doesn't create it twice.
+    const launched = useRef({ hotelId: null, roomIds: new Set() });
 
     const [dbAmenities, setDbAmenities] = useState([]); 
     const [newAmenityText, setNewAmenityText] = useState('');
@@ -221,7 +223,7 @@ export default function PropertyOnboarding() {
             await api.put('/users/upgrade-to-manager');
 
             let uploadedHotelImages = [];
-            if (hotelFiles.length > 0) {
+            if (!launched.current.hotelId && hotelFiles.length > 0) {
                 const urls = await uploadImages(hotelFiles, 'hotels');
                 uploadedHotelImages = urls.map((url, i) => ({ url, isPrimary: i === 0 }));
             }
@@ -262,11 +264,15 @@ export default function PropertyOnboarding() {
                 images: uploadedHotelImages.length > 0 ? uploadedHotelImages : [{ url: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800&q=80', isPrimary: true }],
                 amenities: propData.amenities
             };
-            const hotelRes = await api.post('/hotels', hotelPayload);
-            const newHotelId = hotelRes.data.data ? hotelRes.data.data.id : hotelRes.data.hotelId;
+            if (!launched.current.hotelId) {
+                const hotelRes = await api.post('/hotels', hotelPayload);
+                launched.current.hotelId = hotelRes.data.data.id;
+            }
+            const newHotelId = launched.current.hotelId;
 
             // 3. Create Clean Structured Rooms
             for (const room of rooms) {
+                if (launched.current.roomIds.has(room.id)) continue;
                 let uploadedRoomImages = [];
                 if (room.roomImages && room.roomImages.length > 0) {
                     const roomUrls = await uploadImages(room.roomImages, 'rooms');
@@ -290,6 +296,7 @@ export default function PropertyOnboarding() {
 
                     images: uploadedRoomImages
                 });
+                launched.current.roomIds.add(room.id);
             }
 
             await refreshUser();
@@ -298,7 +305,7 @@ export default function PropertyOnboarding() {
 
         } catch (err) {
             console.error(err);
-            alert("Launch failed.");
+            alert(errorMessage(err, 'Launch failed. Please try again.'));
         } finally {
             setIsSubmitting(false);
         }
