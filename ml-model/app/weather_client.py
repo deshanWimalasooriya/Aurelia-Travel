@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -151,8 +152,8 @@ async def get_hub_weather(
 
 
 async def get_multi_hub_weather(cities: List[str], target_date: Optional[date] = None) -> Dict[str, WeatherSnapshot]:
-    results: Dict[str, WeatherSnapshot] = {}
-    for city in cities:
-        lat, lng = HUB_COORDINATES.get(city, (7.8731, 80.7718))
-        results[city] = await get_hub_weather(city, lat, lng, target_date)
-    return results
+    # Looked up together: one by one, ten uncached cities took about 10 s, close enough to the
+    # backend's 12 s limit that the first plan of the day fell back to the non-ML planner.
+    unique = list(dict.fromkeys(cities))
+    snapshots = await asyncio.gather(*(get_hub_weather(city, target_date=target_date) for city in unique))
+    return dict(zip(unique, snapshots))

@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useUser } from '../context/userContext';
 import { useWishlist } from '../context/WishlistContext';
-import api, { tripAPI, profileAPI, toArray } from '../services/api';
+import api, { authAPI, tripAPI, profileAPI, userAPI, toArray } from '../services/api';
+import { setAccessToken } from '../services/authToken';
+import { errorMessage, uploadImages } from '../services/uploadImages';
+import QRCode from 'qrcode';
 import { normalizeServerTripToUi } from '../utils/tripMapper';
 import { getUserDisplayName, getUserInitial } from '../utils/normalizeUser';
 import { motion, AnimatePresence } from 'framer-motion'; 
@@ -73,7 +76,7 @@ export default function Profile() {
 
   // Form & Toggle States
   const [profileData, setProfileData] = useState({
-    username: '', email: '', password: '', phone: '', dob: '', address_line_1: '', city: '', country: ''
+    username: '', email: '', password: '', currentPassword: '', phone: '', dob: '', address_line_1: '', city: '', country: ''
   });
   const [paymentData, setPaymentData] = useState({
     card_type: '', card_number: '', cvv: '', expiry_date: ''
@@ -187,7 +190,8 @@ export default function Profile() {
         setProfileData({
             username: user.username || user.first_name || '', 
             email: user.email || '',
-            password: '', 
+            password: '',
+            currentPassword: '',
             phone: user.phone || '', 
             dob: formattedDob, // <-- Now strictly YYYY-MM-DD
             address_line_1: user.address_line_1 || '', 
@@ -195,7 +199,7 @@ export default function Profile() {
             country: user.country || ''
         });
         
-        setTwoFactor(user.is_verified === 1 || user.is_verified === true);
+        setTwoFactor(user.is_two_factor_enabled === true);
         
         setCustomizationData({
             currency: user.currency || 'USD',
@@ -231,7 +235,7 @@ export default function Profile() {
         const fetchMyReviews = async () => {
             setLoadingReviews(true);
             try {
-                const res = await api.get('/reviews/mine');
+                const res = await api.get('/reviews/my-reviews');
                 setReviews(res.data.data || []);
             } catch (err) { console.error("Failed to fetch reviews", err); } 
             finally { setLoadingReviews(false); }
@@ -259,7 +263,7 @@ export default function Profile() {
       setSavingPrefs(true);
       try {
           // Send the updated currency and language to your backend
-          await api.put(`/users/${user.id || user._id}`, customizationData);
+          await userAPI.updateProfile(customizationData);
           await refreshUser();
           alert("Customization preferences saved!");
       } catch (error) {
@@ -276,7 +280,7 @@ export default function Profile() {
       
       try {
           // 2. Auto-save to backend immediately
-          await api.put(`/users/${user.id || user._id}`, { email_preferences: updatedPrefs });
+          await userAPI.updateProfile({ email_preferences: updatedPrefs });
           await refreshUser();
       } catch (error) {
           alert("Failed to update email settings.");
@@ -301,22 +305,27 @@ export default function Profile() {
   const handleToggle2FA = async () => {
       if (twoFactor) {
           if(window.confirm("Are you sure you want to disable 2FA? This makes your account less secure.")) {
+              const password = window.prompt("Enter your current password:");
+              if (password === null) return;
+              const code = window.prompt("Enter the 6-digit code from your authenticator app:");
+              if (code === null) return;
               try {
-                  await api.put(`/users/${user.id || user._id}`, { is_verified: 0 });
+                  await api.post('/auth/2fa/disable', { password, code });
                   await refreshUser(); 
                   setTwoFactor(false);
                   alert("Two-Factor Authentication has been disabled.");
-              } catch (error) { alert("Failed to disable 2FA. Please try again."); }
+              } catch (error) { alert(errorMessage(error, "Failed to disable 2FA. Please try again.")); }
           }
           return;
       }
       try {
           const res = await api.post('/auth/2fa/generate');
           if (res.data.success) {
-              setQrCodeData({ url: res.data.qrCodeUrl, secret: res.data.secret });
+              // The QR code is drawn in the browser: the secret must never go to an image service.
+              setQrCodeData({ url: await QRCode.toDataURL(res.data.otpauthUrl), secret: res.data.secret });
               setShowTwoFactorModal(true); 
           }
-      } catch (err) { alert("Could not generate 2FA code."); }
+      } catch (err) { alert(errorMessage(err, "Could not generate 2FA code.")); }
   };
 
   const confirmEnable2FA = async () => {
@@ -324,7 +333,6 @@ export default function Profile() {
       try {
           const res = await api.post('/auth/2fa/verify-enable', { secret: qrCodeData.secret, token: verificationCode });
           if (res.data.success) {
-              await api.put(`/users/${user.id || user._id}`, { is_verified: 1 });
               await refreshUser();
               setTwoFactor(true);
               setShowTwoFactorModal(false);
@@ -342,7 +350,8 @@ export default function Profile() {
         setProfileData({
             username: user.username || user.first_name || '', 
             email: user.email || '',
-            password: '', 
+            password: '',
+            currentPassword: '',
             phone: user.phone || '',
             // Safely format the date for the HTML <input type="date">
             dob: user.dob ? new Date(user.dob).toISOString().split('T')[0] : '', 
@@ -351,7 +360,7 @@ export default function Profile() {
             country: user.country || ''
         });
         
-        setTwoFactor(user.is_verified === 1 || user.is_verified === true);
+        setTwoFactor(user.is_two_factor_enabled === true);
         // ... (Keep your other preferences sync logic here)
     }
   }, [user]);
@@ -362,28 +371,15 @@ export default function Profile() {
       if (!file) return;
       setUploadingImage(true);
 
-      // Package the file exactly how Multer expects it ('image')
-      const formData = new FormData();
-      formData.append('image', file);
       try {
-          // Explicitly set the headers for multipart form data
-          const uploadRes = await api.post('/upload', formData, {
-              headers: { 'Content-Type': 'multipart/form-data' }
-          });
-
-          if (uploadRes.data.success && uploadRes.data.url) {
-              // Now that we have the Cloudinary URL, save it to the user's profile
-              await api.put(`/users/${user.id || user._id}`, { profile_image: uploadRes.data.url });
-              
-              // Refresh the global user context so the avatar updates instantly in the header
-              await refreshUser();
-              alert("Profile photo updated successfully!");
-          } else {
-              alert("Upload failed. Please try again.");
-          }
+          const [url] = await uploadImages([file], 'avatars');
+          await userAPI.updateProfile({ profile_image: url });
+          // Refresh the global user context so the avatar updates instantly in the header
+          await refreshUser();
+          alert("Profile photo updated successfully!");
       } catch (err) { 
           console.error("Upload Error:", err);
-          alert("Failed to upload image. Make sure it's under 5MB."); 
+          alert(errorMessage(err, "Failed to upload image. Make sure it's under 5MB.")); 
       } finally { 
           setUploadingImage(false); 
       }
@@ -394,18 +390,19 @@ export default function Profile() {
     e.preventDefault();
     setLoadingProfile(true);
     try {
-      const payload = { ...profileData };
-      
-      // Clean up empty fields so we don't break backend validation
-      if (!payload.password) delete payload.password;
-      if (!payload.dob) delete payload.dob; // Don't send empty strings for dates
-
-      await api.put(`/users/${user.id || user._id}`, payload);
+      // Email is read-only here, and passwords go through their own endpoint.
+      const { password, currentPassword, ...details } = profileData;
+      delete details.email;
+      await userAPI.updateProfile(details);
+      if (password) {
+        const res = await authAPI.changePassword(currentPassword, password);
+        setAccessToken(res.data.token); // the old session was revoked
+      }
       await refreshUser(); 
-      alert("Personal details updated successfully!");
+      alert(password ? "Details and password updated. Other devices were signed out." : "Personal details updated successfully!");
     } catch (err) { 
       console.error(err);
-      alert("Failed to update profile."); 
+      alert(errorMessage(err, "Failed to update profile.")); 
     } finally { 
       setLoadingProfile(false); 
     }
@@ -867,7 +864,7 @@ export default function Profile() {
                                             <div className="form-row">
                                                 <div className="form-group">
                                                     <label>Email Address</label>
-                                                    <input type="email" value={profileData.email} onChange={e => setProfileData({...profileData, email: e.target.value})} className="form-input" required/>
+                                                    <input type="email" value={profileData.email} className="form-input" readOnly title="Contact support to change your email address"/>
                                                 </div>
                                                 <div className="form-group">
                                                     <label>Phone Number</label>
@@ -894,7 +891,8 @@ export default function Profile() {
                                                         value={profileData.password} 
                                                         onChange={e => setProfileData({...profileData, password: e.target.value})} 
                                                         className="form-input" 
-                                                        minLength={6}
+                                                        minLength={8}
+                                                        autoComplete="new-password"
                                                     />
                                                     <button 
                                                         type="button" 
@@ -907,6 +905,21 @@ export default function Profile() {
                                                 </div>
                                             </div>
                                             </div>
+
+                                            {profileData.password && (
+                                                <div className="form-group">
+                                                    <label>Current Password</label>
+                                                    <input
+                                                        type="password"
+                                                        value={profileData.currentPassword}
+                                                        onChange={e => setProfileData({...profileData, currentPassword: e.target.value})}
+                                                        className="form-input"
+                                                        placeholder="Needed to set a new password"
+                                                        autoComplete="current-password"
+                                                        required
+                                                    />
+                                                </div>
+                                            )}
 
                                             <div className="form-group">
                                                 <label>Address Line 1</label>
@@ -974,7 +987,7 @@ export default function Profile() {
                                                 </div>
                                                 <div>
                                                     <strong style={{ fontSize: '1.1rem', color: 'var(--color-dark-hover)', display: 'block', marginBottom: '4px' }}>Two-Factor Authentication (2FA)</strong>
-                                                    <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Require a code sent to your email when logging in from unrecognized devices.</p>
+                                                    <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Require a code from your authenticator app every time you sign in.</p>
                                                 </div>
                                             </div>
                                             <label className="toggle-switch">
@@ -1884,6 +1897,7 @@ export default function Profile() {
                         <div style={{display: 'flex', justifyContent: 'center', marginBottom: '20px'}}>
                             <img src={qrCodeData.url} alt="2FA QR Code" style={{border: '1px solid var(--border-subtle)', borderRadius: '8px', padding: '10px'}}/>
                         </div>
+                        <p style={{color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.85rem', textAlign: 'center', wordBreak: 'break-all'}}>Can't scan it? Enter this key: <code>{qrCodeData.secret}</code></p>
 
                         <p style={{color: 'var(--text-secondary)', marginBottom: '10px'}}>2. Enter the 6-digit code from the app to verify.</p>
                         <input 

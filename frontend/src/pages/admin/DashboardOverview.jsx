@@ -30,7 +30,9 @@ const DashboardOverview = () => {
         });
 
         if (res.data.success) {
-            setStats(res.data.data);
+            // Keep the zero defaults for any figure the API does not send.
+            const { kpis = {}, chart = [] } = res.data.data || {};
+            setStats(prev => ({ kpi: { ...prev.kpi, ...kpis }, chart }));
         }
       } catch (err) {
         console.error("Failed to fetch overview:", err);

@@ -7,6 +7,13 @@ import { compile } from 'tailwindcss'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// Windows paths ignore case: a terminal opened in e:\\ and a module id on E:\\ are the same file.
+// Comparing them exactly made Tailwind silently produce no CSS.
+const samePath = (a, b) => {
+  const [x, y] = [path.resolve(a), path.resolve(b)]
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y
+}
+
 /**
  * Lightweight Vite plugin for Tailwind CSS v4 using the locally installed
  * `tailwindcss` compiler (no external @tailwindcss/vite package required).
@@ -50,7 +57,7 @@ function tailwindV4Plugin() {
     enforce: 'pre',
     async transform(code, id) {
       const cleanId = id.split('?')[0]
-      if (path.resolve(cleanId) !== path.resolve(srcRoot, 'index.css')) {
+      if (!samePath(cleanId, path.resolve(srcRoot, 'index.css'))) {
         return null
       }
       if (!code.includes('@import "tailwindcss"') && !code.includes("@import 'tailwindcss'")) {

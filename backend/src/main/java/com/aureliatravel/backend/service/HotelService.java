@@ -14,6 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * Manages public hotel discovery, faceted filtering, room inventory, and manager onboarding.
@@ -184,18 +185,7 @@ public class HotelService {
         hotel = hotelRepository.save(hotel);
 
         if (req.get("images") instanceof List<?> imgs) {
-            int idx = 0;
-            for (Object imgObj : imgs) {
-                String url = imgObj instanceof Map<?, ?> m
-                        ? String.valueOf(m.get("image_url") != null ? m.get("image_url") : m.get("url"))
-                        : String.valueOf(imgObj);
-                HotelImage img = new HotelImage();
-                img.setHotelId(hotel.getId());
-                img.setImageUrl(imageUrlPolicy.requireAllowed(url, "Hotel image"));
-                img.setIsPrimary(idx == 0);
-                img.setDisplayOrder(idx++);
-                hotelImageRepository.save(img);
-            }
+            saveImages(hotel.getId(), readImageUrls(imgs, Set.of()));
         }
         return Map.of("success", true, "data", toHotelSummary(hotel), "id", hotel.getId());
     }
@@ -209,7 +199,56 @@ public class HotelService {
         }
         applyHotelFields(hotel, req);
         hotel = hotelRepository.save(hotel);
+        // The photo list is replaced only when the request carries one; a publish toggle doesn't.
+        if (req.get("images") instanceof List<?> imgs) {
+            Set<String> alreadyStored = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(id).stream()
+                    .map(HotelImage::getImageUrl)
+                    .collect(Collectors.toSet());
+            List<String> urls = readImageUrls(imgs, alreadyStored);
+            hotelImageRepository.deleteByHotelId(id);
+            saveImages(id, urls);
+        }
         return Map.of("success", true, "data", toHotelSummary(hotel));
+    }
+
+    /**
+     * Reads photo URLs from a request, cover photo first. New URLs must pass the image host rules
+     * (NS-28); URLs this hotel already has are kept so an old photo doesn't block an unrelated edit.
+     */
+    private List<String> readImageUrls(List<?> images, Set<String> alreadyStored) {
+        LinkedHashSet<String> covers = new LinkedHashSet<>();
+        LinkedHashSet<String> others = new LinkedHashSet<>();
+        for (Object image : images) {
+            Object raw = image;
+            boolean cover = false;
+            if (image instanceof Map<?, ?> m) {
+                raw = m.get("image_url") != null ? m.get("image_url") : m.get("url");
+                cover = Boolean.TRUE.equals(m.get("isPrimary")) || Boolean.TRUE.equals(m.get("is_primary"));
+            }
+            String url = raw == null ? null : String.valueOf(raw).trim();
+            if (url == null || !alreadyStored.contains(url)) {
+                url = imageUrlPolicy.requireAllowed(url, "Hotel image");
+            }
+            if (url != null) {
+                (cover ? covers : others).add(url);
+            }
+        }
+        covers.addAll(others);
+        if (covers.size() > MAX_HOTEL_IMAGES) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A hotel can have at most " + MAX_HOTEL_IMAGES + " images");
+        }
+        return List.copyOf(covers);
+    }
+
+    private void saveImages(Long hotelId, List<String> urls) {
+        for (int i = 0; i < urls.size(); i++) {
+            HotelImage img = new HotelImage();
+            img.setHotelId(hotelId);
+            img.setImageUrl(urls.get(i));
+            img.setIsPrimary(i == 0);
+            img.setDisplayOrder(i);
+            hotelImageRepository.save(img);
+        }
     }
 
     @Transactional
@@ -225,6 +264,7 @@ public class HotelService {
 
     static final BigDecimal MAX_ROOM_PRICE = new BigDecimal("1000000");
     static final int MAX_DESCRIPTION_LENGTH = 5000;
+    static final int MAX_HOTEL_IMAGES = 30;
 
     /**
      * Adds a room to a hotel the caller manages (NS-04). Numbers are range-checked and the
@@ -380,8 +420,11 @@ public class HotelService {
         if (req.get("name") != null) h.setName(String.valueOf(req.get("name")));
         if (req.get("city") != null) h.setCity(String.valueOf(req.get("city")));
         if (req.get("district") != null) h.setDistrict(String.valueOf(req.get("district")));
-        if (req.get("province") != null) h.setProvince(String.valueOf(req.get("province")));
-        if (req.get("address") != null) h.setAddress(String.valueOf(req.get("address")));
+        // The dashboard form sends state and address_line_1; both used to be dropped silently.
+        Object province = req.get("province") != null ? req.get("province") : req.get("state");
+        if (province != null) h.setProvince(String.valueOf(province));
+        Object address = req.get("address") != null ? req.get("address") : req.get("address_line_1");
+        if (address != null) h.setAddress(String.valueOf(address));
         if (req.get("description") != null) h.setDescription(String.valueOf(req.get("description")));
         if (req.get("property_type") != null) h.setPropertyType(String.valueOf(req.get("property_type")));
         if (req.get("star_rating") != null) h.setStarRating(Integer.parseInt(String.valueOf(req.get("star_rating"))));

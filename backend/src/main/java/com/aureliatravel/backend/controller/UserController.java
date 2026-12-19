@@ -3,8 +3,8 @@ package com.aureliatravel.backend.controller;
 import com.aureliatravel.backend.entity.User;
 import com.aureliatravel.backend.repository.UserRepository;
 import com.aureliatravel.backend.security.AuthUserPrincipal;
-import com.aureliatravel.backend.security.ImageUrlPolicy;
 import com.aureliatravel.backend.service.AuthService;
+import com.aureliatravel.backend.service.UserAccountService;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -18,20 +18,14 @@ import java.util.Map;
 @RequestMapping("/api/users")
 public class UserController {
 
-    /** NS-28: image URL allow-list; defaults apply when not injected (unit tests). */
-    private ImageUrlPolicy imageUrlPolicy = ImageUrlPolicy.defaults();
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setImageUrlPolicy(ImageUrlPolicy imageUrlPolicy) {
-        this.imageUrlPolicy = imageUrlPolicy;
-    }
-
     private final UserRepository userRepository;
     private final AuthService authService;
+    private final UserAccountService userAccountService;
 
-    public UserController(UserRepository userRepository, AuthService authService) {
+    public UserController(UserRepository userRepository, AuthService authService, UserAccountService userAccountService) {
         this.userRepository = userRepository;
         this.authService = authService;
+        this.userAccountService = userAccountService;
     }
 
     @GetMapping
@@ -71,16 +65,7 @@ public class UserController {
             @AuthenticationPrincipal AuthUserPrincipal principal,
             @RequestBody Map<String, Object> req
     ) {
-        User user = userRepository.findByIdAndDeletedAtIsNull(principal.getId())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
-        if (req.get("first_name") != null) user.setFirstName(String.valueOf(req.get("first_name")));
-        if (req.get("last_name") != null) user.setLastName(String.valueOf(req.get("last_name")));
-        if (req.get("phone") != null) user.setPhone(String.valueOf(req.get("phone")));
-        if (req.get("country") != null) user.setCountry(String.valueOf(req.get("country")));
-        if (req.get("avatar_url") != null) {
-            user.setAvatarUrl(imageUrlPolicy.requireAllowed(String.valueOf(req.get("avatar_url")), "avatar_url"));
-        }
-        userRepository.save(user);
+        User user = userAccountService.updateOwnProfile(principal, req);
         return Map.of("success", true, "data", authService.toSafeUserMap(user));
     }
 }

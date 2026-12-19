@@ -12,6 +12,8 @@ import SwapItemModal from '../components/ui/SwapItemModal';
 import ShareTripModal from '../components/ui/ShareTripModal';
 import Button from '../components/common/Button';
 import { tripAPI } from '../services/api';
+import useTripSharing from '../hooks/useTripSharing';
+import { planToServerTrip } from '../utils/tripMapper';
 import './styles/travelPlanPage.css';
 
 // ============================================================================
@@ -196,7 +198,6 @@ const TravelPlanPage = () => {
 
   // 7. Modals State
   const [swapModal, setSwapModal] = useState({ isOpen: false, targetItem: null, targetDayNumber: 1 });
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isSaved, setIsSaved] = useState(Boolean(initialData.id));
 
@@ -228,27 +229,12 @@ const TravelPlanPage = () => {
   const handleSaveTrip = async () => {
     setIsSaving(true);
     try {
-      const payload = {
-        id: itinerary.id || null,
-        title: itinerary.tripTitle || `${itinerary.destinationCity} Smart Escapade`,
-        destinationCity: itinerary.destinationCity,
-        durationDays: itinerary.durationDays || itinerary.days?.length || 2,
-        targetBudgetUSD: itinerary.budgetUSD || 250,
-        totalEstimatedCostUSD: itinerary.summary?.totalEstimatedCost || 120,
-        transportMode: itinerary.transportMode || 'Private Van',
-        vibe: itinerary.vibe || 'Relaxing',
-        isPublic: true,
-        days: itinerary.days || [],
-        recommendedHotel: itinerary.recommendedHotel || null
-      };
-
-      const res = await tripAPI.saveTrip(payload);
+      const res = await tripAPI.saveTrip(planToServerTrip(itinerary));
       if (res.data && res.data.success && res.data.data) {
         const savedData = res.data.data;
         setItinerary(prev => ({
           ...prev,
-          id: savedData.id,
-          share_uuid: savedData.share_uuid
+          id: savedData.id
         }));
         setIsSaved(true);
         showToast('Smart Itinerary saved to your dashboard!');
@@ -270,16 +256,9 @@ const TravelPlanPage = () => {
   // ==========================================================================
   // HANDLER: Share Trip (Opens Share Modal + Auto-saves if unsaved)
   // ==========================================================================
-  const handleShareTrip = async () => {
-    if (!itinerary.share_uuid) {
-      const saved = await handleSaveTrip();
-      if (saved && saved.share_uuid) {
-        setIsShareModalOpen(true);
-      }
-    } else {
-      setIsShareModalOpen(true);
-    }
-  };
+  // Always saves first, so the link shows what is on screen.
+  const sharing = useTripSharing(async () => (await handleSaveTrip())?.id ?? null, showToast);
+  const handleShareTrip = sharing.open;
 
   // ==========================================================================
   // HANDLER: Book Selected Hotels (Links to Hotel Booking checkout flow)
@@ -669,9 +648,10 @@ const TravelPlanPage = () => {
       />
 
       <ShareTripModal
-        isOpen={isShareModalOpen}
-        onClose={() => setIsShareModalOpen(false)}
-        shareUuid={itinerary.share_uuid}
+        isOpen={sharing.isOpen}
+        onClose={sharing.close}
+        shareUuid={sharing.shareUuid}
+        onStopSharing={sharing.stop}
         tripTitle={itinerary.tripTitle}
         destinationCity={itinerary.destinationCity}
         onCopiedToast={showToast}

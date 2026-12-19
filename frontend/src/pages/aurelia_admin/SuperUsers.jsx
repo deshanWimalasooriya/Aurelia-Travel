@@ -26,7 +26,7 @@ const SuperUsers = () => {
 
     // Form State
     const [formData, setFormData] = useState({
-        id: null, username: '', email: '', password: '', role: 'user', 
+        id: null, email: '', password: '', role: 'user', 
         first_name: '', last_name: '', phone: '', bio: ''
     });
 
@@ -97,7 +97,7 @@ const SuperUsers = () => {
             await executeAction({ type: 'UPDATE', payload });
         } else {
             try {
-                await api.post('/users', payload); 
+                await api.post('/admin/users', payload); 
                 alert("User created successfully!");
                 setShowEditModal(false);
                 loadUsers(); 
@@ -119,18 +119,18 @@ const SuperUsers = () => {
         const newStatus = !user.is_active;
         if (!window.confirm(`Are you sure you want to ${newStatus ? "Activate" : "Ban"} this user?`)) return;
         try {
-            await api.put(`/users/${user.id}`, { is_active: newStatus });
+            await api.put(`/admin/users/${user.id}/status`, { is_active: newStatus });
             loadUsers();
-        } catch (err) { alert(`Failed to update status.`); }
+        } catch (err) { alert(err.response?.data?.message || 'Failed to update status.'); }
     };
 
     const executeAction = async (action) => {
         try {
             if (action.type === 'DELETE') {
-                await api.delete(`/users/${action.id}`);
+                await api.delete(`/admin/users/${action.id}`);
                 alert("User deleted.");
             } else if (action.type === 'UPDATE') {
-                await api.put(`/users/${action.payload.id}`, action.payload);
+                await api.put(`/admin/users/${action.payload.id}`, action.payload);
                 alert("User updated.");
                 setShowEditModal(false);
             }
@@ -140,14 +140,14 @@ const SuperUsers = () => {
 
     const openCreateModal = () => {
         setIsEditing(false);
-        setFormData({ id: null, username: '', email: '', password: '', role: 'user', first_name: '', last_name: '', phone: '', bio: '' });
+        setFormData({ id: null, email: '', password: '', role: 'user', first_name: '', last_name: '', phone: '', bio: '' });
         setShowEditModal(true);
     };
 
     const openEditModal = (user) => {
         setIsEditing(true);
         setFormData({
-            id: user.id, username: user.username || '', email: user.email || '', password: '', 
+            id: user.id, email: user.email || '', password: '', 
             role: user.role || 'user', first_name: user.first_name || '', last_name: user.last_name || '', phone: user.phone || '', bio: user.bio || ''
         });
         setShowEditModal(true);
@@ -317,28 +317,6 @@ const SuperUsers = () => {
             <AnimatePresence>
             {showEditModal && (
                 <motion.div className="sa-modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-                    <motion.div className="sa-modal-content" initial={{ scale: 0.95 }} animate={{ scale: 1 }} exit={{ scale: 0.95 }}>
-                        <div className="sa-modal-header"><h3>{isEditing ? 'Edit User' : 'Create New User'}</h3><button onClick={() => setShowEditModal(false)} className="sa-btn-close"><X size={20}/></button></div>
-                        <div className="sa-modal-body">
-                            <form onSubmit={handleSaveUser} className="sa-modal-form">
-                                <div className="form-row"><div className="form-group"><label>First Name</label><input className="sa-input" value={formData.first_name} onChange={e => setFormData({...formData, first_name: e.target.value})} /></div><div className="form-group"><label>Last Name</label><input className="sa-input" value={formData.last_name} onChange={e => setFormData({...formData, last_name: e.target.value})} /></div></div>
-                                <div className="form-group"><label>Username <span className="req">*</span></label><input className="sa-input" required value={formData.username} onChange={e => setFormData({...formData, username: e.target.value})} /></div>
-                                <div className="form-group"><label>Email <span className="req">*</span></label><input className="sa-input" type="email" required value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} /></div>
-                                <div className="form-group"><label>Role</label><select className="sa-input" value={formData.role} onChange={e => setFormData({...formData, role: e.target.value})}><option value="user">Traveler</option><option value="hotel_manager">Hotel Partner</option><option value="admin">System Admin</option></select></div>
-                                <div className="form-group"><label>{isEditing ? 'Password (Optional)' : 'Password *'}</label><input className="sa-input" type="password" required={!isEditing} value={formData.password} onChange={e => setFormData({...formData, password: e.target.value})} /></div>
-                                <div className="form-group"><label>Phone</label><input className="sa-input" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} /></div>
-                                <div className="sa-modal-footer"><button type="button" className="btn-ghost" onClick={() => setShowEditModal(false)}>Cancel</button><button type="submit" className="btn-primary-compact"><Save size={16}/> {isEditing ? 'Update Profile' : 'Create Profile'}</button></div>
-                            </form>
-                        </div>
-                    </motion.div>
-                </motion.div>
-            )}
-            </AnimatePresence>
-
-            {/* EDIT/CREATE MODAL */}
-            <AnimatePresence>
-            {showEditModal && (
-                <motion.div className="sa-modal-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
                     <motion.div className="sa-modal-content" initial={{ scale: 0.95, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95, y: 20 }}>
                         
                         <div className="sa-modal-header" style={{ paddingBottom: '20px', alignItems: 'flex-start' }}>
@@ -356,8 +334,8 @@ const SuperUsers = () => {
                                 
                                 <div className="form-row">
                                     <div className="form-group">
-                                        <label>First Name</label>
-                                        <input className="sa-input" placeholder="e.g. John" value={formData.first_name} onChange={e => setFormData({...formData, first_name: e.target.value})} />
+                                        <label>First Name <span className="req">*</span></label>
+                                        <input className="sa-input" required placeholder="e.g. John" value={formData.first_name} onChange={e => setFormData({...formData, first_name: e.target.value})} />
                                     </div>
                                     <div className="form-group">
                                         <label>Last Name</label>
@@ -366,10 +344,6 @@ const SuperUsers = () => {
                                 </div>
 
                                 <div className="form-row">
-                                    <div className="form-group">
-                                        <label>Username <span className="req">*</span></label>
-                                        <input className="sa-input" required placeholder="johndoe123" value={formData.username} onChange={e => setFormData({...formData, username: e.target.value})} />
-                                    </div>
                                     <div className="form-group">
                                         <label>Email Address <span className="req">*</span></label>
                                         <input className="sa-input" type="email" required placeholder="john@example.com" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} />
@@ -393,7 +367,7 @@ const SuperUsers = () => {
 
                                 <div className="form-group full-width">
                                     <label>{isEditing ? 'New Password (Leave blank to keep current)' : 'Account Password *'}</label>
-                                    <input className="sa-input" type="password" placeholder="••••••••" required={!isEditing} value={formData.password} onChange={e => setFormData({...formData, password: e.target.value})} />
+                                    <input className="sa-input" type="password" placeholder="••••••••" minLength={8} required={!isEditing} value={formData.password} onChange={e => setFormData({...formData, password: e.target.value})} />
                                 </div>
 
                                 <div className="sa-modal-footer">

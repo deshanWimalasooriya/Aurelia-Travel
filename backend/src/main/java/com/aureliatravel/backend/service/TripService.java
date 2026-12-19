@@ -126,8 +126,8 @@ public class TripService {
         if (trip.getShareUuid() == null) {
             trip.setShareUuid(UUID.randomUUID());
         }
-        // New trips are shareable by default (entity default); re-saving keeps the owner's choice,
-        // so it no longer silently re-publishes a trip the owner unshared.
+        // Trips are private until the owner shares them (POST /{id}/share). Saving never changes
+        // that choice, whatever the request says.
         trip = savedTripRepository.save(trip);
 
         List<TripItem> newItems = replaceTripItems(trip.getId(), req.get("days"));
@@ -283,7 +283,7 @@ public class TripService {
         cloned.setItineraryJson(refreshed);
         cloned.setReusedFromTripId(source.getId());
         cloned.setShareUuid(UUID.randomUUID());
-        cloned.setIsPublic(true);
+        cloned.setIsPublic(false);
 
         cloned = savedTripRepository.save(cloned);
         List<TripItem> newItems = replaceTripItems(cloned.getId(), refreshed.get("days"));
@@ -699,6 +699,7 @@ public class TripService {
         map.put("lastLocationUpdatedAt", t.getLastLocationUpdatedAt());
         map.put("reusedFromTripId", t.getReusedFromTripId());
         map.put("shareUuid", t.getShareUuid() != null ? t.getShareUuid().toString() : null);
+        map.put("isPublic", Boolean.TRUE.equals(t.getIsPublic()));
         map.put("cover_image", coverImage);
         map.put("itemCount", items.size());
         map.put("days", daysPayload);

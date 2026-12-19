@@ -235,6 +235,17 @@ public class GovernanceService {
         return chatRepository.findByUserIdOrderByCreatedAtAsc(userId);
     }
 
+    /** Opens a thread: the other side's messages count as read from now on. */
+    @Transactional
+    public List<ChatMessage> openChatThread(Long userId, boolean asAdmin) {
+        if (asAdmin) {
+            chatRepository.markUserMessagesRead(userId);
+        } else {
+            chatRepository.markRepliesRead(userId);
+        }
+        return chatRepository.findByUserIdOrderByCreatedAtAsc(userId);
+    }
+
     @Transactional
     public ChatMessage sendChatMessage(Long userId, String sender, String message) {
         ChatMessage m = new ChatMessage();

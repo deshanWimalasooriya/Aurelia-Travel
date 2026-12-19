@@ -7,6 +7,7 @@ import {
   Share2, ArrowRight, AlertCircle, Home, CheckCircle 
 } from 'lucide-react';
 import { tripAPI } from '../services/api';
+import { serverTripToPlan } from '../utils/tripMapper';
 import TripMapVisualizer from '../components/ui/TripMapVisualizer';
 import ShareTripModal from '../components/ui/ShareTripModal';
 import Button from '../components/common/Button';
@@ -57,7 +58,7 @@ export default function SharedTripPage() {
         const res = await tripAPI.getSharedTrip(uuid);
         if (isMounted) {
           if (res.data && res.data.success && res.data.data) {
-            setItinerary(res.data.data);
+            setItinerary(serverTripToPlan(res.data.data));
           } else {
             setError(res.data?.message || 'Itinerary not found.');
           }
@@ -84,7 +85,6 @@ export default function SharedTripPage() {
     const clonedTrip = {
       ...itinerary,
       id: null,
-      share_uuid: null,
       tripTitle: `${itinerary.tripTitle || itinerary.destinationCity} (My Customized Copy)`
     };
 
@@ -388,7 +388,7 @@ export default function SharedTripPage() {
       <ShareTripModal
         isOpen={isShareModalOpen}
         onClose={() => setIsShareModalOpen(false)}
-        shareUuid={itinerary.share_uuid}
+        shareUuid={uuid}
         tripTitle={itinerary.tripTitle}
         destinationCity={itinerary.destinationCity}
         onCopiedToast={showToast}

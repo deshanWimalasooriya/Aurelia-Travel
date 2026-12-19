@@ -104,7 +104,7 @@ public class SavedTrip {
     private UUID shareUuid = UUID.randomUUID();
 
     @Column(name = "is_public", nullable = false)
-    private Boolean isPublic = true;
+    private Boolean isPublic = false;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();

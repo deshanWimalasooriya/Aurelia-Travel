@@ -17,7 +17,8 @@ export default function ShareTripModal({
   shareUuid,
   tripTitle = 'Aurelia Smart Plan',
   destinationCity = 'Sri Lanka',
-  onCopiedToast
+  onCopiedToast,
+  onStopSharing = null
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -180,6 +181,11 @@ export default function ShareTripModal({
               <span>Includes full road routes & stops</span>
             </span>
 
+            {onStopSharing && (
+              <Button variant="ghost" size="sm" onClick={onStopSharing} className="text-xs text-rose-600">
+                Stop sharing
+              </Button>
+            )}
             <Button variant="ghost" size="sm" onClick={onClose} className="text-xs">
               Done
             </Button>
