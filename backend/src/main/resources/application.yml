@@ -63,6 +63,20 @@ aurelia:
     timeout-ms: ${ML_TIMEOUT_MS:12000}
     # Shared secret sent as X-ML-Api-Key; must match ML_API_KEY on the ML service (NS-19).
     api-key: ${ML_API_KEY:}
+  assistant:
+    # Trip assistant. Off unless switched on; false also stops it immediately on the next start.
+    enabled: ${ASSISTANT_ENABLED:false}
+    # Any service with OpenAI-style chat requests. The default is Ollama on this computer.
+    base-url: ${ASSISTANT_BASE_URL:http://127.0.0.1:11434/v1}
+    model: ${ASSISTANT_MODEL:aurelia-assistant}
+    api-key: ${ASSISTANT_API_KEY:}
+    timeout-seconds: ${ASSISTANT_TIMEOUT_SECONDS:90}
+    messages-per-day: ${ASSISTANT_MESSAGES_PER_DAY:20}
+    max-concurrent: ${ASSISTANT_MAX_CONCURRENT:10}
+    # Set all three for a paid provider (USD). With prices and no budget, nothing is sent.
+    input-price-per-million: ${ASSISTANT_INPUT_PRICE:0}
+    output-price-per-million: ${ASSISTANT_OUTPUT_PRICE:0}
+    monthly-budget-usd: ${ASSISTANT_MONTHLY_BUDGET_USD:0}
   supabase:
     url: ${SUPABASE_URL:}
     service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}

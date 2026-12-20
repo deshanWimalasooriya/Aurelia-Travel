@@ -1,0 +1,6 @@
+# Local model for the trip assistant:
+#   ollama create aurelia-assistant -f backend/assistant/Modelfile
+# Ollama's default context can be too short for a trip plus the tools, and it cuts off the start
+# (the rules) without an error. The OpenAI-style API can't set the length, so it is set here.
+FROM qwen2.5:7b
+PARAMETER num_ctx 8192

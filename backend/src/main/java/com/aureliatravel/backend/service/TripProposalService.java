@@ -110,17 +110,9 @@ public class TripProposalService {
      */
     public Map<String, Object> propose(Long tripId, List<TripEdit> edits, AuthUserPrincipal principal) {
         SavedTrip trip = requireEditable(requireOwner(trips.findById(tripId), principal));
-        if (edits == null || edits.isEmpty()) throw bad("Choose at least one change");
-        if (edits.size() > MAX_EDITS) throw bad("Too many changes at once (maximum " + MAX_EDITS + ")");
-
         List<Map<String, Object>> currentDays = tripService.currentDays(trip);
         String fingerprint = fingerprint(currentDays);
-
-        Draft draft = new Draft(currentDays);
-        for (TripEdit edit : edits) {
-            if (edit == null || edit.type() == null) throw bad("Each change needs a type");
-            applyEdit(draft, edit, trip, principal);
-        }
+        Draft draft = draftWith(edits, trip, currentDays, principal);
 
         // The current trip is recalculated too: stored totals may come from another calculation,
         // and comparing them would show differences the edits didn't cause.
@@ -143,6 +135,24 @@ public class TripProposalService {
             proposals.deleteByTripIdAndStatus(tripId, TripProposal.PENDING);
             return proposals.save(proposal);
         }));
+    }
+
+    /** Throws the same errors as {@link #propose} for edits that can't be made, without storing anything. */
+    public void check(Long tripId, List<TripEdit> edits, AuthUserPrincipal principal) {
+        SavedTrip trip = requireEditable(requireOwner(trips.findById(tripId), principal));
+        draftWith(edits, trip, tripService.currentDays(trip), principal);
+    }
+
+    private Draft draftWith(List<TripEdit> edits, SavedTrip trip, List<Map<String, Object>> currentDays,
+                            AuthUserPrincipal principal) {
+        if (edits == null || edits.isEmpty()) throw bad("Choose at least one change");
+        if (edits.size() > MAX_EDITS) throw bad("Too many changes at once (maximum " + MAX_EDITS + ")");
+        Draft draft = new Draft(currentDays);
+        for (TripEdit edit : edits) {
+            if (edit == null || edit.type() == null) throw bad("Each change needs a type");
+            applyEdit(draft, edit, trip, principal);
+        }
+        return draft;
     }
 
     /** Saves a proposal. The trip row is locked, so a double click can't apply it twice. */

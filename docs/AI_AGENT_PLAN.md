@@ -1,6 +1,6 @@
 # AI trip assistant: plan
 
-Status: step 1 is built and tested locally. Steps 2 to 5 are not started.
+Status: steps 1 and 2 are built and tested locally. Steps 3 to 5 are not started.
 
 ## Summary
 
@@ -58,7 +58,7 @@ Tools take database ids and day numbers, not free text. The server looks up name
 
 ### New parts
 
-- **Backend:** the trip edit functions, the assistant service and the endpoints `POST /api/assistant/trips/{id}/messages`, `POST /api/assistant/proposals/{id}/apply` and `DELETE /api/assistant/trips/{id}/messages`.
+- **Backend:** the trip edit functions, the assistant service and the endpoints `GET`, `POST` and `DELETE /api/assistant/trips/{id}/messages`. Proposals are applied and dismissed through the step 1 endpoints under `/api/trips/{id}/proposals`.
 - **Database:** one migration with tables for messages, proposals and usage, with row-level security like the other tables.
 - **Frontend:** a chat panel on the trip dashboard, with a before-and-after card and **Apply** and **Dismiss** buttons.
 - **ML service:** no changes.

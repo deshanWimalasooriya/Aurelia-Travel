@@ -71,6 +71,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
                 // So does each trip change preview.
                 new Rule("trip-proposals", r -> isPost(r) && path(r).matches("/api/trips/\\d+/proposals/?"),
                         20, Duration.ofMinutes(1), "Too many trip changes requested. Please wait a moment."),
+                new Rule("trip-assistant", r -> isPost(r) && path(r).startsWith("/api/assistant"),
+                        10, Duration.ofMinutes(1), "Too many messages. Please wait a moment."),
                 new Rule("public-forms", r -> isPost(r) && (path(r).equals("/api/support/contact")
                         || path(r).equals("/api/platform/contact") || path(r).equals("/api/trips/feedback")),
                         10, Duration.ofHours(1), "Too many submissions. Please try again later."),
