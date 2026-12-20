@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.Function;
 
 /**
  * Orchestrates Smart Plan surprise generation, Dijkstra recalculation, extensions,
@@ -112,32 +113,25 @@ public class SmartPlanService {
 
         if ("hotel".equalsIgnoreCase(type)) {
             List<Hotel> hotels = (city != null && !city.isBlank())
-                    ? hotelRepository.findByCityIgnoreCaseAndIsActiveTrueOrderByRatingDesc(city)
+                    ? hotelRepository.findByCityIgnoreCaseAndIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc(city, "approved")
                     : hotelRepository.findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc("approved");
 
-            if (hotels.size() < 4) {
-                List<Hotel> allApproved = hotelRepository.findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc("approved");
-                Set<Long> seen = new HashSet<>(hotels.stream().map(Hotel::getId).toList());
-                List<Hotel> merged = new ArrayList<>(hotels);
-                for (Hotel h : allApproved) {
-                    if (!seen.contains(h.getId())) merged.add(h);
-                }
-                hotels = merged;
+            hotels = hotels.stream().filter(h -> !excluded.contains(h.getId())).filter(this::hasRooms).toList();
+            if (hotels.size() < MIN_ALTERNATIVES) {
+                hotels = withNearest(hotels, Hotel::getId, city,
+                        hotelRepository.findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc("approved").stream()
+                                .filter(h -> !excluded.contains(h.getId())).filter(this::hasRooms).toList(),
+                        h -> new double[]{h.getLatitude().doubleValue(), h.getLongitude().doubleValue()});
             }
 
             List<Map<String, Object>> results = hotels.stream()
-                    .filter(h -> !excluded.contains(h.getId()))
                     .map(h -> {
-                        List<Room> rooms = roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(h.getId());
                         List<HotelImage> imgs = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(h.getId());
                         List<String> amenities = amenityRepository.findNamesByHotelId(h.getId());
-                        BigDecimal price = rooms.isEmpty() ? new BigDecimal("145.00") : rooms.get(0).getPricePerNight();
+                        BigDecimal price = lowestPrice(h);
                         String imgUrl = imgs.isEmpty()
                                 ? "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800"
                                 : imgs.get(0).getImageUrl();
-                        String tier = (h.getStarRating() != null && h.getStarRating() >= 5) || price.doubleValue() >= 180.0
-                                ? "Luxury"
-                                : (price.doubleValue() >= 115.0 ? "Mid-Range" : "Budget");
 
                         Map<String, Object> item = new LinkedHashMap<>();
                         item.put("id", h.getId());
@@ -146,10 +140,11 @@ public class SmartPlanService {
                         item.put("name", h.getName());
                         item.put("title", h.getName());
                         item.put("city", h.getCity());
+                        item.put("otherCity", isOtherCity(city, h.getCity()));
                         item.put("address", h.getAddress());
                         item.put("starRating", h.getStarRating());
                         item.put("star_rating", h.getStarRating());
-                        item.put("tier", tier);
+                        item.put("tier", hotelTier(h, price));
                         item.put("amenities", amenities);
                         item.put("latitude", h.getLatitude());
                         item.put("longitude", h.getLongitude());
@@ -171,18 +166,15 @@ public class SmartPlanService {
                 ? placeRepository.findByCityIgnoreCaseAndIsActiveTrueOrderByPopularityScoreDesc(city)
                 : placeRepository.findByIsActiveTrueOrderByPopularityScoreDesc();
 
-        if (places.size() < 4) {
-            List<TouristPlace> all = placeRepository.findByIsActiveTrueOrderByPopularityScoreDesc();
-            Set<Long> seen = new HashSet<>(places.stream().map(TouristPlace::getId).toList());
-            List<TouristPlace> merged = new ArrayList<>(places);
-            for (TouristPlace p : all) {
-                if (!seen.contains(p.getId())) merged.add(p);
-            }
-            places = merged;
+        places = places.stream().filter(p -> !excluded.contains(p.getId())).toList();
+        if (places.size() < MIN_ALTERNATIVES) {
+            places = withNearest(places, TouristPlace::getId, city,
+                    placeRepository.findByIsActiveTrueOrderByPopularityScoreDesc().stream()
+                            .filter(p -> !excluded.contains(p.getId())).toList(),
+                    p -> new double[]{p.getLatitude().doubleValue(), p.getLongitude().doubleValue()});
         }
 
         List<Map<String, Object>> results = places.stream()
-                .filter(p -> !excluded.contains(p.getId()))
                 .filter(p -> maxPrice == null || maxPrice.compareTo(BigDecimal.ZERO) <= 0
                         || p.getEntryFeeUsd().compareTo(maxPrice) <= 0)
                 .limit(6)
@@ -194,6 +186,7 @@ public class SmartPlanService {
                     item.put("name", p.getName());
                     item.put("title", p.getName());
                     item.put("city", p.getCity());
+                    item.put("otherCity", isOtherCity(city, p.getCity()));
                     item.put("category", p.getCategory());
                     item.put("latitude", p.getLatitude());
                     item.put("longitude", p.getLongitude());
@@ -207,6 +200,54 @@ public class SmartPlanService {
                 .toList();
 
         return Map.of("success", true, "data", results);
+    }
+
+    private static final int MIN_ALTERNATIVES = 4;
+
+    /** The city's own entries first, then the others, nearest to the city first. */
+    private <T> List<T> withNearest(List<T> own, Function<T, Long> id, String city, List<T> all, Function<T, double[]> position) {
+        Set<Long> seen = new HashSet<>(own.stream().map(id).toList());
+        List<T> others = new ArrayList<>(all.stream().filter(x -> !seen.contains(id.apply(x))).toList());
+        double[] center = cityCenter(city);
+        if (center != null) {
+            others.sort(Comparator.comparingDouble(x -> {
+                double[] at = position.apply(x);
+                return estimateRoadKm(center[0], center[1], at[0], at[1], "");
+            }));
+        }
+        List<T> merged = new ArrayList<>(own);
+        merged.addAll(others);
+        return merged;
+    }
+
+    private double[] cityCenter(String city) {
+        if (city == null || city.isBlank()) return null;
+        return HUB_COORDS.entrySet().stream()
+                .filter(e -> e.getKey().equalsIgnoreCase(city.trim())).map(Map.Entry::getValue).findFirst()
+                .orElseGet(() -> placeRepository.findByCityIgnoreCaseAndIsActiveTrueOrderByPopularityScoreDesc(city.trim())
+                        .stream().findFirst()
+                        .map(p -> new double[]{p.getLatitude().doubleValue(), p.getLongitude().doubleValue()})
+                        .orElse(null));
+    }
+
+    /** A hotel without rooms has no price and can't be booked, so it is never suggested. */
+    private boolean hasRooms(Hotel h) {
+        return lowestPrice(h) != null;
+    }
+
+    private BigDecimal lowestPrice(Hotel h) {
+        List<Room> rooms = roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(h.getId());
+        return rooms.isEmpty() ? null : rooms.get(0).getPricePerNight();
+    }
+
+    static String hotelTier(Hotel h, BigDecimal price) {
+        if ((h.getStarRating() != null && h.getStarRating() >= 5) || price.doubleValue() >= 180.0) return "Luxury";
+        return price.doubleValue() >= 115.0 ? "Mid-Range" : "Budget";
+    }
+
+    /** Short lists are filled up from elsewhere; this marks those entries. */
+    private static boolean isOtherCity(String wanted, String actual) {
+        return wanted != null && !wanted.isBlank() && !wanted.trim().equalsIgnoreCase(actual);
     }
 
     private Map<String, Object> normalizeRequest(Map<String, Object> req, AuthUserPrincipal principal) {
@@ -277,9 +318,12 @@ public class SmartPlanService {
             cityPlaces = allPlaces.stream().limit(days * 2L).toList();
         }
 
-        List<Hotel> cityHotels = hotelRepository.findByCityIgnoreCaseAndIsActiveTrueOrderByRatingDesc(chosenCity);
+        List<Hotel> cityHotels = hotelRepository
+                .findByCityIgnoreCaseAndIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc(chosenCity, "approved")
+                .stream().filter(this::hasRooms).toList();
         if (cityHotels.isEmpty()) {
-            cityHotels = hotelRepository.findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc("approved");
+            cityHotels = hotelRepository.findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc("approved")
+                    .stream().filter(this::hasRooms).toList();
         }
 
         // Rank hotels by description match + luxury affinity within budget
@@ -343,10 +387,9 @@ public class SmartPlanService {
 
             if (!scoredHotels.isEmpty()) {
                 Hotel h = scoredHotels.get(0);
-                List<Room> rooms = roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(h.getId());
                 List<HotelImage> imgs = hotelImageRepository.findByHotelIdOrderByDisplayOrderAsc(h.getId());
                 List<String> amenities = amenityRepository.findNamesByHotelId(h.getId());
-                double roomCost = rooms.isEmpty() ? 145.0 : rooms.get(0).getPricePerNight().doubleValue();
+                double roomCost = lowestPrice(h).doubleValue();
                 String imgUrl = imgs.isEmpty() ? "https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800" : imgs.get(0).getImageUrl();
                 double legKm = estimateRoadKm(curLat, curLng, h.getLatitude().doubleValue(), h.getLongitude().doubleValue(), h.getCity());
                 int legMins = estimateDriveMins(legKm, h.getCity());
@@ -558,8 +601,7 @@ public class SmartPlanService {
     }
 
     private double scoreHotelFallback(Hotel h, String desc, double luxuryAffinity, double nightlyBudget) {
-        List<Room> rooms = roomRepository.findByHotelIdAndIsActiveTrueOrderByPricePerNightAsc(h.getId());
-        double price = rooms.isEmpty() ? 145.0 : rooms.get(0).getPricePerNight().doubleValue();
+        double price = lowestPrice(h).doubleValue();
         List<String> amenities = amenityRepository.findNamesByHotelId(h.getId());
 
         String profile = (h.getName() + " " + h.getDescription() + " " + h.getPropertyType() + " " + String.join(" ", amenities)).toLowerCase();

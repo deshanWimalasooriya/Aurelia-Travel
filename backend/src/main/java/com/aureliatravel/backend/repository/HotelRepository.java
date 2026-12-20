@@ -10,7 +10,7 @@ import java.util.List;
 public interface HotelRepository extends JpaRepository<Hotel, Long> {
     List<Hotel> findByManagerIdOrderByCreatedAtDesc(Long managerId);
     List<Hotel> findByIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc(String status);
-    List<Hotel> findByCityIgnoreCaseAndIsActiveTrueOrderByRatingDesc(String city);
+    List<Hotel> findByCityIgnoreCaseAndIsActiveTrueAndStatusIgnoreCaseOrderByRatingDesc(String city, String status);
 
     @Query("""
             SELECT h FROM Hotel h

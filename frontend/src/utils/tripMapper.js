@@ -26,6 +26,7 @@ export function normalizeServerStop(item, dayNumber, idx) {
     name: item.name || item.title || 'Selected Stop',
     category: item.category || (type === 'hotel' ? 'Accommodation' : 'Attraction'),
     address: item.address || item.city || '',
+    otherCity: item.otherCity ? item.city : null,
     lat,
     lng,
     dayNumber,
