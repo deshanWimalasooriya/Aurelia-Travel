@@ -23,6 +23,7 @@ Copy each `.env.example` into `.env` inside its own folder (NEVER copy `SUPABASE
    - Set `ML_API_KEY` to a long random value (for example `openssl rand -hex 32`). Without it, trip plans use the built-in planner instead of the ML model.
    - Image uploads need `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`. Without them the API **does not store the file** and returns a stock photo URL, which is only suitable for local development.
    - Behind a proxy or load balancer, set `TRUSTED_PROXY_HOPS`. Add extra image hosts with `ALLOWED_IMAGE_HOSTS`. Set `COOKIE_SAME_SITE` as described in `.env.example` if the frontend and API are on different sites.
+   - The trip assistant is off by default. To try it locally, install [Ollama](https://ollama.com), run `ollama create aurelia-assistant -f backend/assistant/Modelfile` from the project folder, and set `ASSISTANT_ENABLED=true`. A hosted provider needs `ASSISTANT_BASE_URL`, `ASSISTANT_MODEL` and `ASSISTANT_API_KEY`. For a paid one, also set both prices and `ASSISTANT_MONTHLY_BUDGET_USD`, or spending is not limited.
 2. **`ml-model/.env`** (from `ml-model/.env.example`):
    - Set `SUPABASE_DB_URL` (PostgreSQL URI `postgresql://...`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
    - Set `ML_API_KEY` to the same value as in `backend/.env`.
@@ -61,6 +62,8 @@ On startup, Flyway automatically executes:
 - `V15__hotel_contact_and_policies.sql`
 - `V16__review_title.sql`
 - `V17__booking_cancellation_deadline.sql`
+- `V18__trip_proposals.sql`
+- `V19__trip_assistant.sql`
 
 Verify health at `http://localhost:8080/actuator/health`.
 
