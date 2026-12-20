@@ -284,16 +284,16 @@ def fetch_hotels(city: Optional[str] = None) -> List[Dict[str, Any]]:
                     SELECT h.id, h.name, h.city, h.district, h.province, h.address,
                            h.property_type, h.star_rating, h.review_count, h.services,
                            h.latitude, h.longitude, h.rating, h.description,
-                           COALESCE(MIN(r.price_per_night), 145.00) AS price_per_night,
+                           MIN(r.price_per_night) AS price_per_night,
                            COALESCE(ARRAY_AGG(DISTINCT r.room_type) FILTER (WHERE r.room_type IS NOT NULL), ARRAY['Standard']) AS room_types,
                            COALESCE(ARRAY_AGG(DISTINCT a.name) FILTER (WHERE a.name IS NOT NULL), ARRAY[]::text[]) AS amenities,
                            COALESCE((SELECT hi.image_url FROM hotel_images hi WHERE hi.hotel_id = h.id ORDER BY hi.display_order ASC LIMIT 1),
                                     'https://images.unsplash.com/photo-1566073771259-6a8506099945?w=800') AS image_url
                     FROM hotels h
-                    LEFT JOIN rooms r ON r.hotel_id = h.id AND r.is_active = TRUE
+                    JOIN rooms r ON r.hotel_id = h.id AND r.is_active = TRUE
                     LEFT JOIN hotel_amenities ha ON ha.hotel_id = h.id
                     LEFT JOIN amenities a ON a.id = ha.amenity_id
-                    WHERE h.is_active = TRUE
+                    WHERE h.is_active = TRUE AND LOWER(h.status) = 'approved'
                 """
                 params: tuple[Any, ...] = ()
                 if city:
@@ -306,7 +306,7 @@ def fetch_hotels(city: Optional[str] = None) -> List[Dict[str, Any]]:
                     for r in rows:
                         r["latitude"] = float(r["latitude"])
                         r["longitude"] = float(r["longitude"])
-                        r["price_per_night"] = float(r.get("price_per_night", 145.0))
+                        r["price_per_night"] = float(r["price_per_night"])
                         r["rating"] = float(r.get("rating", 4.5))
                         r["star_rating"] = int(r.get("star_rating", 4) or 4)
                         r["review_count"] = int(r.get("review_count", 0) or 0)

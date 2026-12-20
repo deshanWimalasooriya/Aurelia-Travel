@@ -11,9 +11,11 @@ import {
 
 import SurpriseTripMap from '../components/smart-plan/SurpriseTripMap';
 import TripPlannerPanel from '../components/smart-plan/TripPlannerPanel';
+import TripChangePreview from '../components/smart-plan/TripChangePreview';
 import SkeletonCard from '../components/ui/SkeletonCard';
 import ShareTripModal from '../components/ui/ShareTripModal';
 import useTripSharing from '../hooks/useTripSharing';
+import useTripChangePreview from '../hooks/useTripChangePreview';
 import {
   generateExtensionDays,
   getAlternativeStops,
@@ -85,7 +87,7 @@ export default function TripDashboard() {
   // Swap modal & Add Stop modal states
   const [swapTarget, setSwapTarget] = useState(null); // { dayNumber, stop }
   const [addStopDay, setAddStopDay] = useState(null); // dayNumber or null
-  const [remoteAlternatives, setRemoteAlternatives] = useState([]);
+  const [remoteAlternatives, setRemoteAlternatives] = useState(null); // null until loaded
   const [loadingAlternatives, setLoadingAlternatives] = useState(false);
   const [isRecalculating, setIsRecalculating] = useState(false);
 
@@ -145,7 +147,7 @@ export default function TripDashboard() {
         : null;
 
     if (!activeModal || !trip) {
-      setRemoteAlternatives([]);
+      setRemoteAlternatives(null);
       return;
     }
 
@@ -155,8 +157,9 @@ export default function TripDashboard() {
     const usedNumericIds = [];
     (trip.days || []).forEach(d => {
       (d.stops || []).forEach(s => {
+        // Hotels and places have separate ids, so only the same kind is left out.
         const ref = Number(s.reference_id || s.id);
-        if (Number.isFinite(ref)) usedNumericIds.push(ref);
+        if (s.type === activeModal.type && Number.isFinite(ref)) usedNumericIds.push(ref);
       });
     });
 
@@ -341,7 +344,9 @@ export default function TripDashboard() {
   const swapOptions = useMemo(() => {
     const modalType = swapTarget ? swapTarget.stop.type : addStopDay ? 'place' : null;
     if (!modalType || !trip) return [];
-    if (remoteAlternatives.length > 0) return remoteAlternatives;
+    if (remoteAlternatives?.length > 0) return remoteAlternatives;
+    // Samples aren't real listings, so they never go into a trip saved to an account.
+    if (Number.isFinite(Number(trip.id ?? NaN))) return [];
     const usedIds = [];
     (trip.days || []).forEach(d => {
       (d.stops || []).forEach(s => usedIds.push(s.id));
@@ -514,9 +519,19 @@ export default function TripDashboard() {
     showToast('Personal note saved');
   };
 
-  const handleApplySwap = (replacement) => {
+  // Saved trips show the new cost and route first; nothing changes until Apply.
+  const changePreview = useTripChangePreview({
+    onApplied: (serverTrip) => {
+      setTrip(prev => recalculateTripTotals(normalizeServerTripToUi(serverTrip, prev), false));
+      showToast('Trip updated');
+    }
+  });
+
+  const handleApplySwap = async (replacement) => {
     if (!swapTarget) return;
     const { dayNumber, stop } = swapTarget;
+    setSwapTarget(null);
+    if (await changePreview.start(trip, { dayNumber, stop, replacement })) return;
     const newStop = {
       ...replacement,
       uid: `${replacement.id}_swap_${Date.now()}`,
@@ -538,7 +553,6 @@ export default function TripDashboard() {
     };
 
     const eventType = stop.type === 'hotel' ? 'HOTEL_SWAP' : 'PLACE_SWAP';
-    setSwapTarget(null);
     syncCustomizeAndRecalculate(
       nextTrip,
       [{ eventType, previousItem: stop, newItem: newStop }],
@@ -546,13 +560,16 @@ export default function TripDashboard() {
     );
   };
 
-  const handleAddStopToDay = (newPlace) => {
+  const handleAddStopToDay = async (newPlace) => {
     if (!addStopDay) return;
+    const dayNumber = addStopDay;
+    setAddStopDay(null);
+    if (await changePreview.start(trip, { dayNumber, replacement: newPlace })) return;
     const addedStop = {
       ...newPlace,
       type: 'place',
       uid: `${newPlace.id}_add_${Date.now()}`,
-      dayNumber: addStopDay,
+      dayNumber,
       cost: Number(newPlace.cost ?? 0),
       userNote: ''
     };
@@ -560,13 +577,12 @@ export default function TripDashboard() {
     const nextTrip = {
       ...trip,
       days: trip.days.map(d =>
-        d.dayNumber === addStopDay
+        d.dayNumber === dayNumber
           ? { ...d, stops: [addedStop, ...(d.stops || [])] }
           : d
       )
     };
 
-    setAddStopDay(null);
     syncCustomizeAndRecalculate(
       nextTrip,
       [{ eventType: 'PLACE_ADD', newItem: addedStop }],
@@ -1416,7 +1432,7 @@ export default function TripDashboard() {
                       : `Swap ${swapTarget?.stop.type === 'hotel' ? 'Accommodation (Learns Your Tier Preference)' : 'Visiting Place (Learns Your Vibe)'}`}
                   </span>
                   <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    {addStopDay !== null ? `Nearby attractions in ${trip.destination}` : `Replacing: ${swapTarget?.stop.name}`}
+                    {addStopDay !== null ? `Places in and around ${trip.destination}` : `Replacing: ${swapTarget?.stop.name}`}
                   </h3>
                 </div>
                 <button
@@ -1429,7 +1445,12 @@ export default function TripDashboard() {
               </div>
 
               <div className="p-4 space-y-2.5 max-h-[65vh] overflow-y-auto">
-                {loadingAlternatives ? (
+                {!loadingAlternatives && remoteAlternatives !== null && swapOptions.length === 0 && (
+                  <p className="py-6 text-center text-sm text-slate-600 dark:text-slate-300">
+                    No other suggestions are available right now.
+                  </p>
+                )}
+                {loadingAlternatives || remoteAlternatives === null ? (
                   <div className="grid grid-cols-1 gap-3">
                     <SkeletonCard />
                     <SkeletonCard />
@@ -1471,6 +1492,7 @@ export default function TripDashboard() {
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400">
                           {isHotel ? (alt.address || trip.destination) : alt.category}
+                          {alt.otherCity && <strong className="text-amber-700 dark:text-amber-300"> · In {alt.otherCity}, not {trip.destination}</strong>}
                         </p>
                         {isHotel && Array.isArray(alt.amenities) && alt.amenities.length > 0 && (
                           <div className="flex flex-wrap gap-1 mt-1">
@@ -1582,6 +1604,10 @@ export default function TripDashboard() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {changePreview.state && (
+        <TripChangePreview {...changePreview.state} onApply={changePreview.apply} onDismiss={changePreview.dismiss} />
+      )}
 
       <ShareTripModal
         isOpen={sharing.isOpen}

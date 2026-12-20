@@ -47,6 +47,20 @@ class RateLimitSecurityTest {
     }
 
     @Test
+    void tripPreviewsAreLimitedButApplyingIsNot() throws Exception {
+        RateLimitFilter filter = new RateLimitFilter(0);
+        MockHttpServletResponse res = null;
+        for (int i = 0; i < 21; i++) {
+            res = new MockHttpServletResponse();
+            filter.doFilter(request("POST", "/api/trips/5/proposals", "198.51.100.7", null), res, mock(FilterChain.class));
+        }
+        assertEquals(429, res.getStatus());
+        res = new MockHttpServletResponse();
+        filter.doFilter(request("POST", "/api/trips/5/proposals/9/apply", "198.51.100.7", null), res, mock(FilterChain.class));
+        assertNotEquals(429, res.getStatus());
+    }
+
+    @Test
     void spoofingTheHeaderDoesNotResetTheLimit() throws Exception {
         RateLimitFilter filter = new RateLimitFilter(1);
         int allowed = 0;

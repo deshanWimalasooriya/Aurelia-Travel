@@ -427,18 +427,7 @@ public class TripService {
             trip.setBudget(b);
             trip.setTargetBudgetUsd(b);
         }
-        trip.setTotalEstimatedCostUsd(decVal(recalculated.get("totalEstimatedCost"), null, trip.getTotalEstimatedCostUsd()));
-        if (recalculated.get("days") instanceof List<?> rDays) {
-            trip.setDurationDays(Math.max(1, rDays.size()));
-        }
-        if (recalculated.get("weatherSummary") instanceof Map<?, ?> wm) {
-            trip.setWeatherSummary(convertMap(wm));
-        }
-        trip.setItineraryJson(recalculated);
-        trip = savedTripRepository.save(trip);
-
-        List<TripItem> updatedItems = replaceTripItems(trip.getId(), recalculated.get("days"));
-        Map<String, Object> hydrated = hydrateTrip(trip, updatedItems);
+        Map<String, Object> hydrated = storeItinerary(trip, recalculated);
 
         return Map.of(
                 "success", true,
@@ -446,6 +435,47 @@ public class TripService {
                 "data", hydrated,
                 "learnedInsights", learnedInsights
         );
+    }
+
+    /** The trip's days as saved, each with its stops under "items". */
+    public List<Map<String, Object>> currentDays(SavedTrip trip) {
+        Object days = hydrateTrip(trip, tripItemRepository.findByTripIdOrderByDayNumberAscStopOrderAsc(trip.getId())).get("days");
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (days instanceof List<?> list) {
+            for (Object o : list) {
+                if (!(o instanceof Map<?, ?> raw)) continue;
+                Map<String, Object> day = convertMap(raw);
+                if (day.get("items") == null && day.get("stops") != null) day.put("items", day.remove("stops"));
+                if (day.get("day") == null && day.get("dayNumber") != null) day.put("day", day.get("dayNumber"));
+                out.add(day);
+            }
+        }
+        return out;
+    }
+
+    /** Saves an itinerary the owner approved, and learns from it like any other customization. */
+    @Transactional
+    public Map<String, Object> saveItinerary(SavedTrip trip, Map<String, Object> itinerary, Long userId) {
+        List<Map<String, Object>> newDays = new ArrayList<>();
+        if (itinerary.get("days") instanceof List<?> list) {
+            list.forEach(d -> { if (d instanceof Map<?, ?> m) newDays.add(convertMap(m)); });
+        }
+        behaviorMonitorService.observeTripCustomization(
+                userId, trip.getId(), trip.getDestinationCity(), currentDays(trip), newDays, null);
+        return storeItinerary(trip, itinerary);
+    }
+
+    private Map<String, Object> storeItinerary(SavedTrip trip, Map<String, Object> itinerary) {
+        trip.setTotalEstimatedCostUsd(decVal(itinerary.get("totalEstimatedCost"), null, trip.getTotalEstimatedCostUsd()));
+        if (itinerary.get("days") instanceof List<?> days) {
+            trip.setDurationDays(Math.max(1, days.size()));
+        }
+        if (itinerary.get("weatherSummary") instanceof Map<?, ?> weather) {
+            trip.setWeatherSummary(convertMap(weather));
+        }
+        trip.setItineraryJson(itinerary);
+        SavedTrip saved = savedTripRepository.save(trip);
+        return hydrateTrip(saved, replaceTripItems(saved.getId(), itinerary.get("days")));
     }
 
     @Transactional

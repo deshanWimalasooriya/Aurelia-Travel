@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   MapContainer,
   TileLayer,
@@ -171,8 +171,22 @@ function createPlacePinIcon(orderNumber, isFocused = false) {
 // ============================================================================
 function MapCameraController({ allRoutePoints, hasLeftOverlay, focusedStop, defaultCenter, defaultZoom }) {
   const map = useMap();
+  const [isVisible, setIsVisible] = useState(false);
+
+  // On phones the map starts inside a hidden tab. Leaflet can't move a map without a size (it
+  // throws), so the camera waits until the map is shown.
+  useEffect(() => {
+    const container = map.getContainer();
+    const observer = new ResizeObserver(() => {
+      map.invalidateSize({ animate: false });
+      setIsVisible(container.clientWidth > 0 && container.clientHeight > 0);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [map]);
 
   useEffect(() => {
+    if (!isVisible) return;
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
 
     if (!allRoutePoints || allRoutePoints.length === 0) {
@@ -203,16 +217,16 @@ function MapCameraController({ allRoutePoints, hasLeftOverlay, focusedStop, defa
       animate: true,
       duration: 1.25
     });
-  }, [allRoutePoints, hasLeftOverlay, defaultCenter, defaultZoom, map]);
+  }, [allRoutePoints, hasLeftOverlay, defaultCenter, defaultZoom, map, isVisible]);
 
   useEffect(() => {
-    if (focusedStop && Number.isFinite(Number(focusedStop.lat)) && Number.isFinite(Number(focusedStop.lng))) {
+    if (isVisible && focusedStop && Number.isFinite(Number(focusedStop.lat)) && Number.isFinite(Number(focusedStop.lng))) {
       map.flyTo([Number(focusedStop.lat), Number(focusedStop.lng)], 14, {
         animate: true,
         duration: 0.9
       });
     }
-  }, [focusedStop, map]);
+  }, [focusedStop, map, isVisible]);
 
   return null;
 }
